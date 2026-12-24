@@ -1,0 +1,28 @@
+name: Registry retention
+on:
+  schedule:
+    - cron: '12 5 * * 0'
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: main-release
+  cancel-in-progress: false
+jobs:
+  retention:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Review image graph and retain every live digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCTION_DIGEST: ${{ vars.PRODUCTION_DIGEST }}
+          PROTECTED_DIGESTS: ${{ vars.PROTECTED_DIGESTS }}
+          OBSERVE_SINCE: ${{ vars.REGISTRY_OBSERVE_SINCE }}
+          ENABLE_PRUNE: ${{ vars.REGISTRY_ENABLE_PRUNE }}
+        run: python3 scripts/retention.py

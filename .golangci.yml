@@ -1,0 +1,11 @@
+version: "2"
+linters:
+  exclusions:
+    rules:
+      # Test fixtures write to disposable recorders and close temporary resources.
+      - path: _test\.go
+        linters: [errcheck]
+        text: '(fmt\.Fprint|Close)'
+      # Deferred read-only cleanup, including rollback after a successful commit.
+      - linters: [errcheck]
+        source: 'defer (tx\.Rollback|rows\.Close|[[:word:]]+\.Body\.Close)\('

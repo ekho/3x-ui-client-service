@@ -1,0 +1,82 @@
+name: CI
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: local-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TEST_POSTGRES_DSN: postgres://postgres:local-only@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          check-latest: true
+      - name: Validate release tooling and Go sources
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          go mod verify
+          test -z "$(gofmt -l cmd internal)"
+          go vet ./...
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
+          args: --timeout=8m
+      - run: go test -race -count=1 -p 1 ./...
+      - name: Test browser workflows
+        run: |
+          npm install --ignore-scripts --no-save playwright@1.58.2
+          npx playwright install --with-deps chromium
+          BROWSER_TEST=1 go test -count=1 -run TestBrowser ./internal/web
+      - name: Check vulnerable calls
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: scripts/scan-tools.sh
+      - run: gitleaks git --redact --no-banner .
+      - name: Test PR container without publishing
+        if: github.event_name == 'pull_request'
+        run: |
+          docker build -t local/test:pr .
+          scripts/scan-image.sh --image-src docker local/test:pr
+
+  codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          check-latest: true
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: go
+          build-mode: manual
+      - run: go build -a ./...
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          output: results
+          upload: never
+      - name: Block high or critical CodeQL findings
+        run: |
+          jq -e '[.runs[] | (.tool.driver.rules | map({key:.id, value:(.properties["security-severity"] // "0" | tonumber)}) | from_entries) as $scores | .results[]? | select($scores[.ruleId] >= 7)] | length == 0' results/*.sarif

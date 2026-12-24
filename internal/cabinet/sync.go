@@ -1,0 +1,242 @@
+package cabinet
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"time"
+
+	"github.com/ekho/client-service/internal/model"
+)
+
+const quarantineSeconds = int64(24 * time.Hour / time.Second)
+const retentionSeconds = 30 * quarantineSeconds
+
+// Sync requires Panel.List to validate paging and return an error for partial
+// results. Expiry of confirmed archives is independent of panel availability.
+// The reconciliation itself commits atomically on a complete scan.
+func (s *Service) Sync(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.expireArchives(ctx); err != nil {
+		return err
+	}
+	// Do not hold any DB connection during a panel call. If rotation spans
+	// the call, defer that binding to avoid applying a stale snapshot.
+	before, err := rotationSnapshot(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	clients, err := s.panel.List(ctx)
+	if err != nil {
+		return err
+	}
+	current := make(map[int64]model.Client, len(clients))
+	emails := make(map[string]bool)
+	keys := make(map[string]bool)
+	for _, c := range clients {
+		if _, ok := current[c.ID]; ok || c.ID <= 0 || c.Email == "" || emails[c.Email] || (c.SubID != "" && keys[c.SubID]) {
+			return ErrSnapshot
+		}
+		current[c.ID] = c
+		emails[c.Email] = true
+		keys[c.SubID] = true
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	after, err := rotationSnapshot(ctx, tx)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, projection)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var bindings []binding
+	for rows.Next() {
+		b, err := readBinding(rows)
+		if err != nil {
+			return err
+		}
+		bindings = append(bindings, b)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	now := s.now().Unix()
+	for _, b := range bindings {
+		c, found := current[b.ClientID]
+		delete(current, b.ClientID)
+		if before[b.ID] != after[b.ID] || (after[b.ID].pending && found && c.Enabled && b.State == Active) {
+			continue
+		}
+		if err := s.reconcile(ctx, tx, b, c, found, now); err != nil {
+			return err
+		}
+	}
+	for _, c := range current {
+		if !s.eligible(c) {
+			continue
+		}
+		if err := create(ctx, tx, c, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func create(ctx context.Context, tx *sql.Tx, c model.Client, now int64) error {
+	state := Pending
+	if !c.Enabled {
+		state = Suspended
+	}
+	id := newID()
+	_, err := tx.ExecContext(ctx, `INSERT INTO accounts (id,state,created_at,resume_state,chat_id)
+ VALUES ($1,$2,$3,'pending',$4)`, id, state, now, rand.Text()+rand.Text())
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO subscriptions (account_id,client_id,client_created_at,email,sub_id_hash,uuid_hash,synced_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7)`, id, c.ID, c.CreatedAt, c.Email, fingerprint(c.SubID), fingerprint(c.UUID), now)
+	return err
+}
+
+func (s *Service) event(ctx context.Context, tx *sql.Tx, id, event string) error {
+	if s.OnLifecycle == nil {
+		return nil
+	}
+	return s.OnLifecycle(ctx, tx, id, event)
+}
+
+func (s *Service) reconcile(ctx context.Context, tx *sql.Tx, b binding, c model.Client, found bool, now int64) error {
+	previous := b.State
+	// A human must resolve contradictory identities and approve restores.
+	if previous == Archived || b.reason == "identity" {
+		return nil
+	}
+	if previous == Pending || previous == Active {
+		b.resume = previous
+	}
+	switch {
+	case !found:
+		if b.scans == 0 {
+			b.missing = now
+		}
+		b.scans++
+		b.State, b.reason = Quarantined, "missing"
+		if b.scans >= 3 && now-b.missing >= quarantineSeconds {
+			b.State, b.archived = Archived, now
+		}
+	case !s.eligible(c) || !b.matches(c) || (previous == Quarantined &&
+		(b.generation <= 0 || fingerprint(c.SubID) != b.SubIDHash || fingerprint(c.UUID) != b.uuidHash)):
+		b.State, b.reason = Quarantined, "identity"
+	default:
+		b.State, b.reason, b.scans, b.missing = b.resume, "", 0, 0
+		if !c.Enabled {
+			b.State = Suspended
+		}
+		rotated := b.SubIDHash != fingerprint(c.SubID) || b.uuidHash != fingerprint(c.UUID)
+		if rotated {
+			if err := s.event(ctx, tx, b.ID, Rotated); err != nil {
+				return err
+			}
+		}
+		if err := update(ctx, tx, b.ID, c, now); err != nil {
+			return err
+		}
+	}
+	if b.State != previous && (b.State == Suspended || b.State == Quarantined || b.State == Archived) {
+		if err := s.event(ctx, tx, b.ID, b.State); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE accounts SET state=$1,resume_state=$2,hold_reason=$3,
+ missing_since=$4,missing_scans=$5,archived_at=$6 WHERE id=$7`,
+		b.State, b.resume, b.reason, b.missing, b.scans, b.archived, b.ID)
+	return err
+}
+
+type rotation struct {
+	pending           bool
+	subHash, uuidHash string
+}
+
+type querier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func rotationSnapshot(ctx context.Context, db querier) (map[string]rotation, error) {
+	rows, err := db.QueryContext(ctx, `SELECT o.account_id,o.status='pending',s.sub_id_hash,s.uuid_hash
+ FROM subscription_operations o JOIN subscriptions s ON s.account_id=o.account_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	seen := make(map[string]rotation)
+	for rows.Next() {
+		var id string
+		var r rotation
+		if err := rows.Scan(&id, &r.pending, &r.subHash, &r.uuidHash); err != nil {
+			return nil, err
+		}
+		seen[id] = r
+	}
+	return seen, rows.Err()
+}
+
+func update(ctx context.Context, db *sql.Tx, id string, c model.Client, now int64) error {
+	res, err := db.ExecContext(ctx, `UPDATE subscriptions SET email=$1,client_created_at=$2,sub_id_hash=$3,
+ uuid_hash=$4,synced_at=$5 WHERE account_id=$6 AND client_id=$7`, c.Email, c.CreatedAt, fingerprint(c.SubID),
+		fingerprint(c.UUID), now, id, c.ID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrDenied
+	}
+	return nil
+}
+
+func (s *Service) expireArchives(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM accounts WHERE state='archived' AND archived_at <= $1`, s.now().Unix()-retentionSeconds)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.event(ctx, tx, id, Deleted); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM subscriptions WHERE account_id=$1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM accounts WHERE id=$1`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

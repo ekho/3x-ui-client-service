@@ -1,0 +1,39 @@
+name: Security
+on:
+  schedule:
+    - cron: '37 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          check-latest: true
+      - run: scripts/scan-tools.sh
+      - name: Check main dependencies
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Rescan current, released and deployed images
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOYED: ${{ vars.PRODUCTION_DIGEST }}
+        run: |
+          stable=$(gh release view --json tagName --jq .tagName)
+          if [[ -n "$DEPLOYED" && ! "$DEPLOYED" =~ ^sha256:[0-9a-f]{64}$ ]]; then exit 1; fi
+          refs=(":latest" ":${stable#v}")
+          if [[ -n "$DEPLOYED" ]]; then refs+=("@$DEPLOYED"); fi
+          rc=0
+          for ref in "${refs[@]}"; do
+            for arch in amd64 arm64; do
+              scripts/scan-image.sh --platform "linux/$arch" --image-src remote "ghcr.io/$GITHUB_REPOSITORY$ref" || rc=1
+            done
+          done
+          exit "$rc"

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru" data-mode="{{.Mode}}" data-base="{{.RawPath}}" data-auth="{{.Auth}}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · {{if eq .Mode "support"}}Поддержка{{else}}Личный кабинет{{end}}</title>
+<link rel="stylesheet" href="/assets/app.css">
+<script defer src="/assets/qrcode.js"></script><script defer src="/assets/app.js"></script>
+</head>
+<body>
+<header><a class="brand" href="/"><svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#075a50"/><path d="M7 24 16 9l4 7m-6 8 8-12 8 12H14Z" fill="none" stroke="#dcffa6" stroke-width="2.6" stroke-linejoin="round"/></svg>{{.Title}}</a>
+<nav>{{if .Auth}}<a id="openLogin" href="/">Кабинет</a>{{end}}<a id="help" href="/support">Поддержка</a></nav></header>
+<main>
+<noscript>Для работы кабинета включите JavaScript.</noscript>
+<section id="support" {{if ne .Mode "support"}}hidden{{end}}>
+<h1>Поддержка</h1>
+<p>Не отправляйте PIN, ссылку на подписку или QR-код.</p>
+{{if .Support}}<p id="chatMode"></p><div id="history" role="log"></div>
+<form id="send"><label>Сообщение<textarea id="message" rows="3" maxlength="3000" required></textarea></label>
+<button>Отправить</button></form>{{end}}
+{{if .SupportURL}}<a href="{{.SupportURL}}" rel="noreferrer noopener" target="_blank">Связаться с поддержкой ↗</a>{{else if not .Support}}<p>Чат пока недоступен.</p>{{end}}</section>
+{{if .Auth}}
+<section id="login" class="narrow" {{if or (eq .Mode "subscription") (eq .Mode "support")}}hidden{{end}}>
+<h1>Личный кабинет</h1>
+<form id="signin">
+<label id="identity">ID кабинета<input id="id" maxlength="14" placeholder="XXXX-XXXX-XXXX" autocomplete="username" autocapitalize="characters"></label>
+<label>PIN-код<input id="pin" type="password" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="current-password" required></label>
+<label class="line"><input type="checkbox" id="trust">Запомнить меня на 30 дней</label>
+<button>Войти</button>
+{{if .Passkeys}}<button type="button" class="secondary passkey" id="passLogin">Войти с помощью Passkey</button>{{end}}
+</form>
+{{if or .Passkeys .Activation}}<details><summary>Активация и восстановление</summary>
+<form id="reset">
+<label>Способ<select id="action">
+{{if .Passkeys}}<option class="passkey" value="pass">Восстановить через Passkey</option>{{end}}
+{{if .Activation}}<option value="activate">Активировать кабинет</option><option value="recover">Восстановить через поддержку</option>{{end}}
+</select></label>
+<label id="otp">Код поддержки<input id="code" autocomplete="one-time-code" inputmode="numeric" maxlength="8"></label>
+<label>Новый PIN<input id="new" type="password" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" inputmode="numeric" required></label>
+<label>Повторите PIN<input id="repeat" type="password" autocomplete="new-password" maxlength="6" inputmode="numeric" required></label>
+<button>Продолжить</button></form></details>{{end}}
+{{if not .Activation}}<p>Новые кабинеты пока нельзя активировать. VPN работает без входа.</p>{{end}}
+</section>
+{{else if eq .Mode "home"}}<section><h1>Подключение VPN</h1><p>Откройте личную ссылку подписки, чтобы начать настройку.</p></section>{{end}}
+<div id="subscription" {{if ne .Mode "subscription"}}hidden{{end}}>
+<section class="hero">
+<svg viewBox="0 0 470 230" aria-hidden="true"><circle cx="345" cy="87" r="44" fill="#ddfca7"/><path d="M0 220 205 70l70 68 142-88 53 53v127H0" fill="#348c7d"/><path d="m205 70-52 97 82-33 40 4Z" fill="#89c8a9"/><path d="m54 230 195-98 97 28L470 67v163Z" fill="#186f62"/><path d="M100 230q230-103 370-55v55Z" fill="#095047"/></svg>
+<span id="status">{{.Summary.Status}}</span>
+<h1>Моя подписка</h1><p id="expiry">{{.Summary.Expiry}}</p>
+<dl><div><dt>Трафик</dt><dd id="traffic">{{.Summary.Traffic}}</dd></div><div><dt>Устройства</dt><dd id="slots">{{.Summary.Slots}}</dd></div></dl></section>
+<section id="setup" {{if not .Summary.Active}}hidden{{end}}><h2>Подключить устройство</h2>
+<div class="line"><button class="secondary" aria-pressed="true" id="happ">Happ</button><button class="secondary" aria-pressed="false" id="incy">INCY</button>
+<select aria-label="Операционная система" id="os"><option>iOS</option><option>Android</option><option>macOS</option><option>Windows</option><option>Linux</option><option>Другая</option></select></div>
+<ol><li><a id="install" target="_blank" rel="noopener noreferrer">Установите приложение ↗</a> · <a id="more" target="_blank" rel="noopener noreferrer">Другие варианты</a></li><li>Откройте подписку в приложении и подтвердите добавление.</li><li>Выберите страну или сервер и включите VPN.</li></ol>
+<div class="line"><a id="add" class="button">Добавить подписку</a><button class="secondary" id="copy">Скопировать</button><button class="secondary" id="qr">QR-код</button></div>
+<input hidden id="manual" readonly aria-label="Ссылка на подписку"><p>Ссылка и QR-код дают доступ к VPN. Не пересылайте их.</p></section>
+<section id="inactive" {{if .Summary.Active}}hidden{{end}}>Для возобновления доступа обратитесь в поддержку.</section>
+{{if .Auth}}<button class="secondary" id="sign">Войти в кабинет</button>{{end}}</div>
+{{if .Auth}}
+<div id="private" hidden><section><h2 id="heading">Кабинет</h2><p id="stats"></p>
+{{if .Subscriptions}}<button class="secondary" id="rotate">Перевыпустить подписку</button><p id="rotation"></p>{{end}}</section>
+{{if .Devices}}<section><h2>Мои устройства</h2><div id="devices"></div></section>{{end}}
+<section><h2>Безопасность</h2>
+<details><summary>Изменить PIN</summary><form id="change">
+<label>Текущий PIN<input type="password" id="current" autocomplete="current-password" inputmode="numeric" required maxlength="6"></label>
+<label>Новый PIN<input type="password" id="next" inputmode="numeric" autocomplete="new-password" required pattern="[0-9]{6}" maxlength="6"></label>
+<button>Изменить PIN</button></form></details>
+{{if .Passkeys}}<details><summary>Passkey</summary><div id="keys"></div><button id="enroll" class="passkey">Добавить Passkey</button></details>{{end}}
+<details><summary>Активные сеансы</summary><div id="sessions"></div><button id="revoke" class="secondary">Завершить остальные сеансы</button></details>
+<button id="logout" class="secondary">Выйти из кабинета</button></section></div>{{end}}
+</main>
+<dialog id="modal"><form method="dialog"><button class="secondary">Закрыть</button></form><canvas id="canvas" aria-label="QR-код подписки"></canvas></dialog>
+<dialog id="confirm"><h2>Подтверждение</h2><p id="hint"></p><form id="verify">
+<label>PIN-код<input type="password" id="check" inputmode="numeric" maxlength="6" autocomplete="current-password" required></label><p role="alert" id="problem"></p>
+<button>Подтвердить</button>{{if .Passkeys}}<button class="secondary passkey" type="button" id="confirmPass">Подтвердить через Passkey</button>{{end}}
+<button type="button" class="secondary" id="cancel">Отмена</button></form></dialog>
+<div id="notice" role="status" hidden></div></body></html>

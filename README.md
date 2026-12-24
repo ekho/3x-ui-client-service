@@ -1,0 +1,71 @@
+# client-service
+
+A self-hosted Go subscription gateway and client portal for 3x-ui. This is an
+early integration release. Validate with synthetic accounts on an isolated
+panel before considering a migration. No deployment credentials are included.
+
+## Local checks
+
+```sh
+go test -race ./...
+docker build -t client-service:local .
+docker run --rm -p 127.0.0.1:8080:8080 client-service:local
+curl --fail http://127.0.0.1:8080/__health
+```
+
+With no settings only the landing page, support page and health endpoint are
+available. Terminate HTTPS at a trusted reverse proxy. Port 8080 serves the
+gateway. Port 8081 is disabled by default and must only be exposed over HTTPS.
+Do not log request URLs, headers, bodies or cookies at the proxy.
+
+## Configuration
+
+Prefix all settings below with `CLIENT_SERVICE_`. Booleans accept true or false.
+For secrets, set either the named variable or append `_FILE` and give a path to
+a mounted secret. Using both is an error. File contents must be readable by UID
+65532. Keep secrets out of the image and repository.
+
+| Setting | Purpose |
+| --- | --- |
+| PUBLIC_URL, TITLE, MESSAGE | Public HTTPS origin, display name and subscription text |
+| UPSTREAM | Private subscription origin, without a path. Empty disables subscriptions |
+| RAW_PATH, JSON_PATH, CLASH_PATH | Existing upstream prefixes, default /sub, /json and /clash |
+| PANEL_URL, XUI_API_TOKEN | Panel address including optional web prefix, excluding /panel/api, and secret token for client and device requests. Required for HTML subscription pages and policy lookups |
+| POLICY_FILE | Optional [profile mapping](internal/profiles/README.md) |
+| RENEW_URL, SUPPORT_URL | Optional HTTPS links |
+| RULES_HOST, RULES_ORIGIN | Optional public hostname and fixed upstream for rules |
+| CONVERTER_HOST, CONVERTER_ORIGIN, CONVERTER_TEMPLATE | Optional public hostname, private converter origin and converter-local template path |
+| TRUSTED_PROXIES | Space-separated proxy CIDRs, empty by default. Allow only your proxy and sanitize forwarded headers |
+| ENFORCE_LIMITS | Default false for observation. Counters are process local |
+| CABINET_ENABLED, USER_GROUPS | Enable accounts only for listed, space-separated panel groups. Use ungrouped explicitly for clients without a group |
+| SQLITE_PATH | Persistent database, default /data/client-service.db. Mount a writable directory |
+| DB_DSN | Optional secret PostgreSQL connection string. A connection error never switches databases |
+| PIN_PEPPER, SESSION_KEY | Independent secrets of at least 32 random bytes for cabinet access |
+| DEVICES_ENABLED, PASSKEYS_ENABLED | Optional cabinet modules |
+| ADMIN_ENABLED, ADMIN_API_TOKEN | Dedicated administrator listener and separate secret of at least 32 random bytes |
+| ACTIVATION_ENABLED, OTP_KEY | Operator-issued codes, disabled until a trusted operator channel exists |
+| CHAT_V1_ENABLED, CHAT_URL, CHAT_USERNAME, CHAT_PASSWORD, CHAT_KEY | Require a compatible [support workflow](internal/support/README.md). Leave disabled for legacy workflows |
+
+The administrator listener requires a Bearer token including for GET /admin/metrics.
+For key migration use PREVIOUS_ before SESSION_KEY, OTP_KEY, CHAT_KEY or
+ADMIN_API_TOKEN and a matching PREVIOUS_*_UNTIL timestamp (RFC3339). Maximum
+overlap is 30 days, 15 minutes, one hour and 24 hours respectively. Previous PIN
+pepper can be supplied as PREVIOUS_PIN_PEPPER for migration on successful login.
+Keep previous secrets only as long as needed. Reload settings by restarting.
+
+## Operational boundaries
+
+Run a single replica. Database migrations run on cabinet startup. Back up
+before upgrading. A disconnected cabinet fails closed while independently
+authorized subscriptions can still be fetched. Health reports process
+liveness only. No fallback to stored VPN configurations is supported.
+
+The rotation coordinator is tested against synthetic verifiers. No production
+node verifier ships in this release, so reissue is not exposed. Device blocking
+requires a panel adapter that can distinguish administrator and user actions.
+No chat workflow, operator bot, reverse proxy or 3x-ui instance is bundled.
+Keep activation disabled until operator verification is available. The included
+Russian UI uses local QR generation and configurable branding.
+
+See [release policy](docs/releases.md). The web portal includes Kazuhiko
+Arase's MIT-licensed QR Code Generator for JavaScript.
