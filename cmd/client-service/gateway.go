@@ -67,6 +67,7 @@ func newApp(c config.Config) (*app, error) {
 				return gateway.Result{Body: p.Body, Routing: p.Routing, Reverse: p.Reverse}, nil
 			}
 		}
+		g.Confirm = a.limits.Confirm
 		g.Missing = func(r *http.Request, k string) {
 			if a.panel != nil {
 				if _, e := a.panel.Resolve(r.Context(), k); errors.Is(e, xui.ErrMissing) {

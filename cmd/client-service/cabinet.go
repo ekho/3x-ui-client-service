@@ -14,6 +14,7 @@ import (
 	"github.com/ekho/client-service/internal/cabinet"
 	"github.com/ekho/client-service/internal/devices"
 	"github.com/ekho/client-service/internal/model"
+	"github.com/ekho/client-service/internal/observability"
 	"github.com/ekho/client-service/internal/passkeys"
 	"github.com/ekho/client-service/internal/storage"
 	"github.com/ekho/client-service/internal/subscriptions"
@@ -57,6 +58,9 @@ func (a *app) open(parent context.Context) (*privateAPI, error) {
 		if err := devices.OnLifecycle(ctx, tx, id, event); err != nil {
 			return err
 		}
+		if e := observability.Lifecycle(ctx, tx, event); e != nil {
+			return e
+		}
 		return support.Lifecycle(ctx, tx, id, event)
 	}
 	sessions, err := auth.New(db, auth.Config{Lookup: accounts, Check: accounts.Check, Resolve: func(ctx context.Context, key string) (string, error) {
@@ -78,7 +82,7 @@ func (a *app) open(parent context.Context) (*privateAPI, error) {
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	h := &privateAPI{db: db, accounts: accounts, sessions: sessions, api: mux, admin: sessions.AdminHandler()}
+	h := &privateAPI{db: db, accounts: accounts, sessions: sessions, api: auth.WithBrowser(observability.Audit(db, mux)), admin: observability.Audit(db, sessions.AdminHandler())}
 	mux.Handle("/api/auth/", sessions.Handler())
 	mux.HandleFunc("GET /api/account", h.account)
 	if c.Passkeys {
@@ -113,6 +117,9 @@ func (h *privateAPI) sync(ctx context.Context) {
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		run, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		if e := observability.Expire(run, h.db); e != nil {
+			log.Print("security event expiry pending")
+		}
 		if e := h.accounts.Sync(run); e != nil {
 			log.Print("panel synchronization incomplete")
 		}

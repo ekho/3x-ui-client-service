@@ -26,9 +26,10 @@ func (s *Service) insert(ctx context.Context, tx *sql.Tx, id string, trust bool,
 	if _, err := tx.ExecContext(ctx, "DELETE FROM auth_sessions WHERE expires<=$1 OR (trusted AND last_seen<=$2) OR (NOT trusted AND last_seen<=$3)", now, now-int64(trustedIdle/time.Second), now-int64(idle/time.Second)); err != nil {
 		return "", err
 	}
+	label, _ := ctx.Value(browserKey{}).(string)
 	raw := token()
-	_, err := tx.ExecContext(ctx, `INSERT INTO auth_sessions(id,account_id,token_hash,created,confirmed,last_seen,expires,trusted,passkey_id)
- VALUES($1,$2,$3,$4,$4,$4,$5,$6,$7)`, token(), id, mac(s.cfg.SessionKey, "session", raw), now, expiry(now, trust), trust, passkey)
+	_, err := tx.ExecContext(ctx, `INSERT INTO auth_sessions(id,account_id,token_hash,created,confirmed,last_seen,expires,trusted,passkey_id,browser)
+ VALUES($1,$2,$3,$4,$4,$4,$5,$6,$7,$8)`, token(), id, mac(s.cfg.SessionKey, "session", raw), now, expiry(now, trust), trust, passkey, label)
 	if err != nil {
 		return "", err
 	}
@@ -116,6 +117,7 @@ func (s *Service) RevokeAll(ctx context.Context, id, except string) error {
 }
 
 type session struct {
+	Browser string `json:"browser"`
 	ID      string `json:"id"`
 	Current bool   `json:"current"`
 	Trusted bool   `json:"trust"`
@@ -132,7 +134,7 @@ func (v session) valid(now int64) bool {
 	return now < v.Expires && now-v.Last < int64(timeout/time.Second)
 }
 func (s *Service) list(ctx context.Context, user model.Identity) ([]session, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,trusted,last_seen,expires,created FROM auth_sessions WHERE account_id=$1 ORDER BY last_seen DESC", user.AccountID)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,trusted,last_seen,expires,created,browser FROM auth_sessions WHERE account_id=$1 ORDER BY last_seen DESC", user.AccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +142,7 @@ func (s *Service) list(ctx context.Context, user model.Identity) ([]session, err
 	items := []session{}
 	for rows.Next() {
 		var item session
-		if err = rows.Scan(&item.ID, &item.Trusted, &item.Last, &item.Expires, &item.Created); err != nil {
+		if err = rows.Scan(&item.ID, &item.Trusted, &item.Last, &item.Expires, &item.Created, &item.Browser); err != nil {
 			return nil, err
 		}
 		if item.valid(s.now().Unix()) {

@@ -312,7 +312,7 @@ async function sessions() {
     add(
       div,
       "strong",
-      (item.current ? "Текущий сеанс" : "Другой сеанс") + (item.trust ? " · Доверенный" : ""),
+      (item.browser ? item.browser + " · " : "") + (item.current ? "Текущий сеанс" : "Другой сеанс") + (item.trust ? " · Доверенный" : ""),
     );
     add(div, "p", "Последняя активность " + date(item.lastSeen) + " · До " + date(item.expires));
     if (item.current) {

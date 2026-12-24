@@ -58,6 +58,7 @@ func TestRoutes(t *testing.T) {
 	call := func(method, path, body string, admin, valid bool, cookie *http.Cookie) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("User-Agent", "Chrome/128.0 (Android) private-marker")
 		if valid {
 			r.Header.Set("Origin", c.Public)
 			if admin {
@@ -103,6 +104,14 @@ func TestRoutes(t *testing.T) {
 	}
 	if call("GET", "/sub/key12345?format=info", "", false, true, nil).Code != 404 {
 		t.Fatal("info")
+	}
+	rows := call("GET", "/api/auth/sessions", "", false, true, login.Result().Cookies()[0])
+	if !strings.Contains(rows.Body.String(), "Chrome · Android") || strings.Contains(rows.Body.String(), "private-marker") {
+		t.Fatal("session browser redaction failed")
+	}
+	var n int
+	if err := private.db.QueryRow("SELECT COUNT(*) FROM security_events WHERE event='/admin/issue' AND outcome=200").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("admin event count %d err %v", n, err)
 	}
 	a.private.Store(nil)
 	if call("GET", "/sub/key12345", "", false, true, nil).Code != 200 || call("GET", "/api/account", "", false, true, nil).Code != 503 {

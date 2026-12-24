@@ -33,6 +33,7 @@ type Config struct {
 	// Missing is a candidate for verification, not proof of an unknown ID.
 	// A panel may return the same status for expired or disabled records.
 	Missing func(*http.Request, string)
+	Confirm func(*http.Request, string)
 }
 
 var (
@@ -281,6 +282,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(res.status)
 		return
+	}
+	if g.cfg.Confirm != nil {
+		g.cfg.Confirm(r, m.key)
 	}
 	g.metadata(h, res.headers, m, app, result)
 	h.Set("Content-Length", strconv.Itoa(len(res.body)))
