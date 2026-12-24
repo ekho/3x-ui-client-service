@@ -37,6 +37,14 @@ def plan(previous, messages):
     return version, notes
 
 
+def validate_publish(previous, newest, planned, requested, at_head):
+    if (planned or requested) and newest != previous:
+        raise ValueError("Release history diverged or a later release already exists")
+    if requested and requested != planned:
+        if planned or previous != "v" + requested or previous not in at_head:
+            raise ValueError("Release plan changed before publication")
+
+
 def git(*args):
     return subprocess.check_output(["git", *args], text=True)
 
@@ -50,8 +58,8 @@ if __name__ == "__main__":
     # A late retry must not move any channel behind an already released commit.
     all_tags = git("tag", "--sort=-version:refname").splitlines()
     newest = next((t for t in all_tags if VERSION.fullmatch(t)), None)
-    if version and newest != previous:
-        raise SystemExit("Release history diverged or a later release already exists")
+    validate_publish(previous, newest, version, os.environ.get("VERSION"),
+                     git("tag", "--points-at", "HEAD").splitlines())
     Path("release-notes.md").write_text(notes)
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print("version=" + version, file=out)

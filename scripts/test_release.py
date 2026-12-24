@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from gate import blocked, exceptions
 from retention import candidates, inspect_refs, inventory
-from version import plan
+from version import plan, validate_publish
 
 
 class Release(unittest.TestCase):
@@ -20,6 +20,15 @@ class Release(unittest.TestCase):
             self.assertEqual("2.0.0", plan("v1.2.3", ["feat: test", message])[0])
         with self.assertRaises(ValueError):
             plan("v1.2.3", ["typo"])
+
+    def test_recover_only_same_release_and_revision(self):
+        tag = "v0.1.0"
+        validate_publish(None, None, "0.1.0", "0.1.0", [])
+        validate_publish(tag, tag, "", "0.1.0", [tag])
+        for newest, planned, tags in [("v0.2.0", "", [tag]), (tag, "", []),
+                                      (tag, "0.1.1", [tag])]:
+            with self.assertRaises(ValueError):
+                validate_publish(tag, newest, planned, "0.1.0", tags)
 
     def test_security_gate(self):
         today = dt.date(2026, 1, 1)

@@ -48,16 +48,33 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check that the release still belongs to main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$(git tag --points-at HEAD --list "v$VERSION")" == "v$VERSION" ]]; then
+            # A maintainer can recover an already tagged, partially published build.
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Main advanced. Leave version and registry tags for the newer run."
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.current.outputs.publish == 'true'
         with:
           name: release-oci
           path: ${{ runner.temp }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.current.outputs.publish == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish verified OCI content
+        if: steps.current.outputs.publish == 'true'
         id: publish
         run: |
           sudo apt-get update -qq
@@ -65,12 +82,14 @@ jobs:
           python3 scripts/version.py
           scripts/publish.sh
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: steps.current.outputs.publish == 'true'
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
       - name: Create release and promote exact digest
+        if: steps.current.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.publish.outputs.digest }}

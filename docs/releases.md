@@ -27,11 +27,16 @@ creates the GitHub release and promotes the digest to minor, major and latest.
 There is no second Docker build. The release tag has a leading v and the image
 tags do not. SHA tags use twelve hexadecimal characters.
 
-GitHub creates container packages as private initially, even for public code.
-After the first successful upload, the owner must make this package public in
-GitHub Packages settings and verify an anonymous pull by digest. Restrict
+After the first upload, verify an anonymous pull by digest. If necessary,
+the owner must make the package public in GitHub Packages settings. Restrict
 write access and changes to main, release tags, workflows, scripts and security
 exceptions to trusted maintainers. CODEOWNERS alone does not enforce approval.
+
+If main advances during checks, the newer run owns publication. If a race
+occurs after the final check and GitHub rejects release creation for a prior
+commit, verify the run SHA, image digest and attestation before tagging that
+exact commit. Retry only the failed publication job with the original archive.
+Never point a release tag at a different commit to bypass this check.
 
 ## Failures and security
 
