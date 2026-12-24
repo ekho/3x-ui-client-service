@@ -18,6 +18,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - run: scripts/scan-tools.sh
       - name: Build once with per-platform provenance and SBOMs
         run: |
@@ -25,7 +30,7 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --provenance=mode=min --sbom=true --output type=oci,dest="$RUNNER_TEMP/image.tar" .
+            --provenance=mode=min --attest type=sbom,generator=mirror.gcr.io/docker/buildkit-syft-scanner@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430 --output type=oci,dest="$RUNNER_TEMP/image.tar" .
       - name: Inspect both Linux platforms and test the native image
         run: |
           sudo apt-get update -qq
