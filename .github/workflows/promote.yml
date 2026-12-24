@@ -1,0 +1,39 @@
+name: Recover release aliases
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+  attestations: read
+jobs:
+  promote:
+    concurrency: publish-image-aliases
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Recover only the latest signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")
+          tag=$(jq -r .tag_name <<< "$release")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=${tag#v}
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          digest=$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          jq -r .body <<< "$release" | tr -d '\r' | grep -Fx "Image: $IMAGE@$digest"
+          test "$(docker buildx imagetools inspect "$IMAGE:sha-${sha:0:12}" --format '{{.Manifest.Digest}}')" = "$digest"
+          gh attestation verify "oci://$IMAGE@$digest" --repo "$GITHUB_REPOSITORY" --source-digest "$sha" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"
+          docker buildx imagetools create --tag "$IMAGE:${version%.*}" --tag "$IMAGE:${version%%.*}" --tag "$IMAGE:latest" "$IMAGE@$digest"
+          for alias in "${version%.*}" "${version%%.*}" latest; do
+            test "$(docker buildx imagetools inspect "$IMAGE:$alias" --format '{{.Manifest.Digest}}')" = "$digest"
+          done

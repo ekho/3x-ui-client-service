@@ -32,6 +32,7 @@ jobs:
     with:
       version: ${{ needs.plan.outputs.version }}
   release:
+    concurrency: publish-image-aliases
     needs: [plan, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -95,5 +96,9 @@ jobs:
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
           printf '\nImage: %s@%s\n' "$IMAGE" "$DIGEST" >> release-notes.md
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --notes-file release-notes.md --title "v$VERSION"
+          target=(--target "$GITHUB_SHA")
+          if [[ "$(git tag --points-at HEAD --list "v$VERSION")" == "v$VERSION" ]]; then
+            target=(--verify-tag)
+          fi
+          gh release create "v$VERSION" "${target[@]}" --notes-file release-notes.md --title "v$VERSION"
           docker buildx imagetools create --tag "$IMAGE:${VERSION%.*}" --tag "$IMAGE:${VERSION%%.*}" --tag "$IMAGE:latest" "$IMAGE@$DIGEST"
