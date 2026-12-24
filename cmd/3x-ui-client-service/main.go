@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ekho/client-service/internal/auxiliary"
-	"github.com/ekho/client-service/internal/config"
+	"github.com/ekho/3x-ui-client-service/internal/auxiliary"
+	"github.com/ekho/3x-ui-client-service/internal/config"
 )
 
 func main() {
@@ -70,7 +70,7 @@ func run(ctx context.Context, c config.Config) error {
 	for _, s := range ss {
 		go func() { ch <- s.ListenAndServe() }()
 	}
-	log.Print("client-service listening")
+	log.Print("3x-ui-client-service listening")
 	select {
 	case <-ctx.Done():
 	case err = <-ch:

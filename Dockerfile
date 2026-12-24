@@ -5,12 +5,12 @@ RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/client-service ./cmd/client-service && mkdir /data && chown 65532:65532 /data
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/3x-ui-client-service ./cmd/3x-ui-client-service && mkdir /data && chown 65532:65532 /data
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build --chown=65532:65532 /data /data
-COPY --from=build /out/client-service /client-service
+COPY --from=build /out/3x-ui-client-service /3x-ui-client-service
 USER 65532:65532
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s CMD ["/client-service","healthcheck"]
-ENTRYPOINT ["/client-service"]
+HEALTHCHECK --interval=30s --timeout=5s CMD ["/3x-ui-client-service","healthcheck"]
+ENTRYPOINT ["/3x-ui-client-service"]

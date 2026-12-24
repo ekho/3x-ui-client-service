@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekho/client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/model"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 )

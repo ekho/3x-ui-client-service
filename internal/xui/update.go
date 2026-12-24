@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/ekho/client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/model"
 )
 
 var (
@@ -19,8 +19,7 @@ var (
 	newKeyPattern = regexp.MustCompile(`^[a-f0-9]{32,64}$`)
 )
 
-// VerifyLink checks the panel only. Independent verification at VPN nodes is
-// still required before an operation can be marked complete.
+// VerifyLink checks the master only. Node synchronization is a separate step.
 func (c *Client) VerifyLink(ctx context.Context, key string) error {
 	_, err := c.Resolve(ctx, key)
 	if errors.Is(err, ErrMissing) {
@@ -38,13 +37,18 @@ func (c *Client) ReplaceLink(ctx context.Context, before model.Client, key strin
 	if err := c.VerifyLink(ctx, key); err != nil {
 		return err
 	}
-	return c.replace(ctx, before, key, before.UUID)
+	return c.replace(ctx, before, key, before.UUID, before.Enabled)
 }
 func (c *Client) ReplaceKeys(ctx context.Context, before model.Client, uuid string) error {
 	if !uuidPattern.MatchString(uuid) || uuid == before.UUID {
 		return ErrInvalid
 	}
-	return c.replace(ctx, before, before.SubID, uuid)
+	return c.replace(ctx, before, before.SubID, uuid, before.Enabled)
+}
+
+// SetEnabled changes only the enable flag of a freshly revalidated record.
+func (c *Client) SetEnabled(ctx context.Context, before model.Client, enabled bool) error {
+	return c.replace(ctx, before, before.SubID, before.UUID, enabled)
 }
 
 func sameSettings(a, b model.Client) bool {
@@ -55,26 +59,17 @@ func sameSettings(a, b model.Client) bool {
 // clients/update replaces the whole DTO. Preserve fields not managed here,
 // including unknown panel extensions, without converting integers to floats.
 // No write retries: callers must reconcile ambiguous results through Get.
-func (c *Client) replace(ctx context.Context, before model.Client, key, uuid string) error {
+func (c *Client) replace(ctx context.Context, before model.Client, key, uuid string, enabled bool) error {
 	current, details, err := c.read(ctx, before.Email)
 	if err != nil {
 		return err
 	}
-	if !current.Enabled || current.UUID == "" || current.SubID == "" || !sameSettings(current, before) {
+	if current.UUID == "" || current.SubID == "" || !sameSettings(current, before) {
 		return ErrConflict
 	}
-	var body map[string]json.RawMessage
-	if json.Unmarshal(details.Client, &body) != nil {
-		return ErrUnavailable
-	}
-	// This adapter cannot rotate WireGuard per-device credentials. Do not start
-	// a partial replacement when the record includes them.
-	for _, k := range []string{"privateKey", "publicKey", "preSharedKey", "wireguardDevices"} {
-		switch string(body[k]) {
-		case "", "null", `""`, "[]":
-		default:
-			return ErrConflict
-		}
+	body, err := updateBody(details)
+	if err != nil {
+		return err
 	}
 	for _, k := range []string{"up", "down", "created_at", "updated_at", "createdAt", "updatedAt", "uuid"} {
 		delete(body, k)
@@ -84,6 +79,7 @@ func (c *Client) replace(ctx context.Context, before model.Client, key, uuid str
 			delete(body, k)
 		}
 	}
+	body["enable"], _ = json.Marshal(enabled)
 	body["subId"], _ = json.Marshal(key)
 	body["id"], _ = json.Marshal(uuid)
 	protocols := []string{"auth", "password", "secret"}
@@ -105,7 +101,7 @@ func (c *Client) replace(ctx context.Context, before model.Client, key, uuid str
 	if err != nil {
 		return err
 	}
-	current.SubID, current.UUID = key, uuid
+	current.SubID, current.UUID, current.Enabled = key, uuid, enabled
 	if !sameSettings(got, current) || !slices.Equal(details.InboundIDs, fresh.InboundIDs) {
 		return ErrConflict
 	}
@@ -119,4 +115,21 @@ func (c *Client) replace(ctx context.Context, before model.Client, key, uuid str
 		}
 	}
 	return nil
+}
+
+func updateBody(details detail) (map[string]json.RawMessage, error) {
+	var body map[string]json.RawMessage
+	if json.Unmarshal(details.Client, &body) != nil {
+		return nil, ErrUnavailable
+	}
+	// This adapter cannot rotate WireGuard per-device credentials. Do not start
+	// a partial replacement when the record includes them.
+	for _, k := range []string{"privateKey", "publicKey", "preSharedKey", "wireguardDevices"} {
+		switch string(body[k]) {
+		case "", "null", `""`, "[]":
+		default:
+			return nil, ErrConflict
+		}
+	}
+	return body, nil
 }

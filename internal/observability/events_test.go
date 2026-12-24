@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekho/client-service/internal/storage"
+	"github.com/ekho/3x-ui-client-service/internal/storage"
 )
 
 func TestEventMinimizationAndExpiry(t *testing.T) {

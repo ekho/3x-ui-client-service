@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ekho/client-service/internal/gateway"
+	"github.com/ekho/3x-ui-client-service/internal/gateway"
 )
 
 func serve(h http.Handler, method, host, route string) *httptest.ResponseRecorder {

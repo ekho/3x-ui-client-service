@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekho/client-service/internal/auth"
-	"github.com/ekho/client-service/internal/model"
-	"github.com/ekho/client-service/internal/storage"
+	"github.com/ekho/3x-ui-client-service/internal/auth"
+	"github.com/ekho/3x-ui-client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/storage"
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 )
 

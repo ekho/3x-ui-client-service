@@ -18,17 +18,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekho/client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/model"
 )
 
-// Verifier must provide independent evidence for every affected node.
-// Preflight checks availability and captures old protocol credentials, routing
-// and allocation metadata. Verify tests both denial of old and acceptance of
-// new credentials, including non-UUID protocols, views and feed formats.
-// Panel readback alone cannot fulfill this contract.
+// Verifier checks the affected node set through the master. A fresh heartbeat
+// confirms reported synchronization, not the result of a real VPN connection.
 type Verifier interface {
 	Preflight(context.Context, model.Client) ([]byte, error)
-	Verify(context.Context, model.Client, model.Client, []byte) error
+	EmergencyPreflight(context.Context, model.Client) ([]byte, error)
+	VerifySince(context.Context, model.Client, model.Client, []byte, time.Time, []string) error
+	CanExcludeSet([]byte, []string) bool
 }
 
 type writer interface {
@@ -49,8 +48,10 @@ type Config struct {
 }
 type Service struct {
 	Config
-	keys map[string]cipher.AEAD
-	wake chan struct{}
+	keys          map[string]cipher.AEAD
+	wake          chan struct{}
+	expedite      sync.Map // operator-requested rechecks, keyed by account
+	protectionDue map[string]time.Time
 }
 
 var (
@@ -78,7 +79,7 @@ func New(cfg Config) (*Service, error) {
 	if cfg.DB == nil || cfg.Panel == nil || cfg.Sessions == nil || cfg.Live == nil || cfg.Version == "" {
 		return nil, errUnavailable
 	}
-	s := &Service{Config: cfg, keys: map[string]cipher.AEAD{}, wake: make(chan struct{}, 1)}
+	s := &Service{Config: cfg, keys: map[string]cipher.AEAD{}, wake: make(chan struct{}, 1), protectionDue: make(map[string]time.Time)}
 	add := func(v string, k []byte) error {
 		if len(k) != 32 || v == "" || s.keys[v] != nil {
 			return errUnavailable
@@ -110,6 +111,10 @@ type request struct {
 	SubID, UUID, Session string
 	Proof                []byte
 	Devices              []model.Device
+	Mode                 string
+	ChangedAt            time.Time
+	Excluded             []string
+	Notified             bool
 }
 
 func newUUID() string {
@@ -156,7 +161,18 @@ func (s *Service) begin(ctx context.Context, id model.Identity) error {
 	if err != nil || !c.Enabled || c.ID <= 0 || c.UUID == "" || c.SubID == "" || c.Email == "" {
 		return errUnavailable
 	}
-	evidence, err := s.Verifier.Preflight(ctx, c)
+	return s.enqueue(ctx, id, c, "")
+}
+
+func (s *Service) enqueue(ctx context.Context, id model.Identity, c model.Client, mode string) error {
+	if err := s.checkBinding(ctx, id.AccountID, c, mode); err != nil {
+		return err
+	}
+	preflight := s.Verifier.Preflight
+	if mode != "" {
+		preflight = s.Verifier.EmergencyPreflight
+	}
+	evidence, err := preflight(ctx, c)
 	if err != nil || len(evidence) == 0 {
 		return errUnavailable
 	}
@@ -166,28 +182,25 @@ func (s *Service) begin(ctx context.Context, id model.Identity) error {
 	}
 	var token [16]byte
 	rand.Read(token[:])
-	op := request{Before: c, SubID: hex.EncodeToString(token[:]), UUID: newUUID(), Session: id.SessionID, Proof: evidence, Devices: devices}
-	body, err := json.Marshal(op)
+	op := request{Mode: mode, Before: c, SubID: hex.EncodeToString(token[:]), UUID: newUUID(), Session: id.SessionID, Proof: evidence, Devices: devices}
+	payload, err := s.seal(id.AccountID, op)
 	if err != nil {
 		return errUnavailable
 	}
-	enc := s.keys[s.Version].Seal(nil, nil, body, []byte(id.AccountID))
+
 	result, err := s.DB.ExecContext(ctx, `INSERT INTO subscription_operations(account_id,status,version,payload,confirmed_at,started_at)
  VALUES($1,'pending',$2,$3,$4,$5)
  ON CONFLICT(account_id) DO UPDATE SET status='pending',version=excluded.version,payload=excluded.payload,
  confirmed_at=excluded.confirmed_at,started_at=excluded.started_at
- WHERE subscription_operations.status='complete' AND subscription_operations.confirmed_at<excluded.confirmed_at`,
-		id.AccountID, s.Version, base64.RawStdEncoding.EncodeToString(enc), id.ConfirmedAt.Unix(), time.Now().Unix())
+ WHERE subscription_operations.status='complete' AND subscription_operations.confirmed_at<=excluded.confirmed_at`,
+		id.AccountID, s.Version, payload, id.ConfirmedAt.Unix(), time.Now().Unix())
 	if err != nil {
 		return errUnavailable
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return errUnavailable
 	}
-	select {
-	case s.wake <- struct{}{}:
-	default:
-	}
+	s.notify()
 	return nil
 }
 
@@ -215,9 +228,14 @@ func (s *Service) load(ctx context.Context, id string) (request, error) {
 
 func (op request) consistent(c model.Client) bool {
 	b := op.Before
-	return c.Enabled && c.ID == b.ID && c.Email == b.Email && c.CreatedAt == b.CreatedAt && c.Group == b.Group &&
+	if !op.sameOwner(c) || c.Enabled != (op.Mode != "protect") {
+		return false
+	}
+	// The panel remains authoritative for changes to a protected client's plan.
+	// Each write uses a current read and the panel adapter rechecks the full DTO.
+	return op.Mode == "protect" ||
 		c.Total == b.Total && c.Expiry == b.Expiry && c.LimitHWID == b.LimitHWID && c.LimitIP == b.LimitIP &&
-		c.Upload >= b.Upload && c.Download >= b.Download
+			c.Upload >= b.Upload && c.Download >= b.Download
 }
 
 func (s *Service) resume(ctx context.Context, id string) error {
@@ -229,10 +247,7 @@ func (s *Service) resume(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	var state string
-	if err = s.DB.QueryRowContext(ctx, `SELECT a.state FROM accounts a JOIN subscriptions b ON a.id=b.account_id
- WHERE a.id=$1 AND b.client_id=$2 AND b.email=$3 AND b.sub_id_hash=$4 AND b.uuid_hash=$5`,
-		id, op.Before.ID, op.Before.Email, digest(op.Before.SubID), digest(op.Before.UUID)).Scan(&state); err != nil || state != "active" {
+	if err = s.checkBinding(ctx, id, op.Before, op.Mode); err != nil {
 		return errPending
 	}
 	w := s.Panel.(writer)
@@ -247,11 +262,18 @@ func (s *Service) resume(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if !op.ChangedAt.IsZero() && (current.SubID != op.SubID || current.UUID != op.UUID) {
+		// An external change after mutation must not reuse stale synchronization evidence.
+		return errPending
+	}
 	if current.SubID == op.Before.SubID && current.UUID == op.Before.UUID {
 		// Do not revoke sessions created by the owner while waiting for
 		// verification of a link that has already been replaced.
-		if err = s.Sessions.RevokeAll(ctx, id, op.Session); err != nil {
-			return errPending
+		if op.Mode != "protect" {
+			// A protection request has already revoked sessions in the hold transaction.
+			if err = s.Sessions.RevokeAll(ctx, id, op.Session); err != nil {
+				return errPending
+			}
 		}
 		// Even on an ambiguous API timeout, read first; never generate a second key.
 		_ = w.ReplaceLink(ctx, current, op.SubID)
@@ -276,7 +298,15 @@ func (s *Service) resume(ctx context.Context, id string) error {
 	if err = s.clearDevices(ctx, op); err != nil {
 		return err
 	}
-	if err = s.Verifier.Verify(ctx, op.Before, current, op.Proof); err != nil {
+	// Persist the cutoff once, after a successful readback of the new keys.
+	// An uncertain write followed by a restart can only move the cutoff later.
+	if op.ChangedAt.IsZero() {
+		op.ChangedAt = time.Now().UTC()
+		if err = s.save(ctx, id, op); err != nil {
+			return err
+		}
+	}
+	if err = s.Verifier.VerifySince(ctx, op.Before, current, op.Proof, op.ChangedAt, op.Excluded); err != nil {
 		return errPending
 	}
 	final, err := read()
@@ -289,13 +319,22 @@ func (s *Service) resume(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	result, err := tx.ExecContext(ctx, `UPDATE subscriptions SET sub_id_hash=$1,uuid_hash=$2,synced_at=$3
- WHERE account_id=$4 AND client_id=$5 AND sub_id_hash=$6 AND uuid_hash=$7 AND EXISTS(SELECT 1 FROM accounts WHERE id=$8 AND state='active')`,
-		digest(op.SubID), digest(op.UUID), time.Now().Unix(), id, op.Before.ID, digest(op.Before.SubID), digest(op.Before.UUID), id)
+ WHERE account_id=$4 AND client_id=$5 AND sub_id_hash=$6 AND uuid_hash=$7 AND EXISTS(SELECT 1 FROM accounts WHERE id=$8 AND (state='active' OR (state='pending' AND $9=1)))`,
+		digest(op.SubID), digest(op.UUID), time.Now().Unix(), id, op.Before.ID, digest(op.Before.SubID), digest(op.Before.UUID), id, adminFlag(op.Mode))
 	if err != nil {
 		return err
 	}
 	if n, e := result.RowsAffected(); e != nil || n != 1 {
 		return errPending
+	}
+	if op.Mode == "protect" {
+		res, e := tx.ExecContext(ctx, `UPDATE protection_history SET protection_status='blocked',rotation_completed_at=$1,last_verified_at=$1,sub_id_hash=$2,uuid_hash=$3 WHERE account_id=$4 AND restored_at=0 AND protection_status='rotating'`, time.Now().Unix(), digest(op.SubID), digest(op.UUID), id)
+		if e != nil {
+			return e
+		}
+		if n, e := res.RowsAffected(); e != nil || n != 1 {
+			return errPending
+		}
 	}
 	if s.OnRotated != nil {
 		if err = s.OnRotated(ctx, tx, id, "rotated"); err != nil {

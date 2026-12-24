@@ -1,7 +1,7 @@
 .env*
 *.db*
 *.sqlite*
-/client-service
+/3x-ui-client-service
 coverage*
 node_modules/
 .DS_Store

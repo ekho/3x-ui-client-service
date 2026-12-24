@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekho/client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/model"
 	"golang.org/x/crypto/argon2"
 )
 

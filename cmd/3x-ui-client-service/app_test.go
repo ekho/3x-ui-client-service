@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/ekho/client-service/internal/config"
+	"github.com/ekho/3x-ui-client-service/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"strings"

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekho/client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/model"
 )
 
 //go:embed index.html assets/*

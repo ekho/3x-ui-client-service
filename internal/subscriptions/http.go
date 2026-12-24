@@ -1,14 +1,11 @@
 package subscriptions
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"mime"
 	"net/http"
-	"time"
 )
 
 // ServeHTTP is mounted behind the application's same-origin middleware.
@@ -17,9 +14,13 @@ import (
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "application/json")
+	var started int64
 	send := func(code int, status string) {
 		w.WriteHeader(code)
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": status})
+		_ = json.NewEncoder(w).Encode(struct {
+			Status  string `json:"status"`
+			Started int64  `json:"started_at,omitempty"`
+		}{status, started})
 	}
 	c, err := r.Cookie("cs_session")
 	if err != nil {
@@ -38,13 +39,6 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		var status string
-		err = s.DB.QueryRowContext(ctx, "SELECT COALESCE((SELECT status FROM subscription_operations WHERE account_id=$1),'idle')", identity.AccountID).Scan(&status)
-		if err != nil {
-			send(503, "unavailable")
-			return
-		}
-		send(200, status)
 	case http.MethodPost:
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || media != "application/json" {
@@ -69,62 +63,20 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			send(503, "unavailable")
 			return
 		}
-		send(202, "pending")
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		send(405, "invalid")
-	}
-}
-
-// Run resumes persisted operations on startup. A failed stage leaves an
-// encrypted pending row, with the original credentials never restored.
-func (s *Service) Run(ctx context.Context) {
-	if !s.available() {
 		return
 	}
-	tick := time.NewTicker(30 * time.Second)
-	defer tick.Stop()
-	for {
-		if err := s.retry(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("subscription rotation awaiting reconciliation")
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		case <-s.wake:
-		}
-	}
-}
-func (s *Service) retry(ctx context.Context) error {
-	rows, err := s.DB.QueryContext(ctx, "SELECT account_id FROM subscription_operations WHERE status='pending' ORDER BY started_at")
+	var status string
+	status, started, err = s.Status(ctx, identity.AccountID)
 	if err != nil {
-		return err
+		send(503, "unavailable")
+		return
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if e := rows.Scan(&id); e != nil {
-			_ = rows.Close()
-			return e
-		}
-		ids = append(ids, id)
+	if r.Method == http.MethodPost && status == "pending" {
+		send(202, status)
+		return
 	}
-	if e := rows.Close(); e != nil {
-		return e
-	}
-	if e := rows.Err(); e != nil {
-		return e
-	}
-	for _, id := range ids {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		scoped, cancel := context.WithTimeout(ctx, 60*time.Second)
-		if s.resume(scoped, id) != nil {
-			err = errPending
-		}
-		cancel()
-	}
-	return err
+	send(200, status)
 }

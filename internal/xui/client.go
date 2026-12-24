@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekho/client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/model"
 )
 
 var (
@@ -53,10 +53,14 @@ func New(baseURL, token string, hc *http.Client) (*Client, error) {
 			client.Timeout = hc.Timeout
 		}
 	}
-	return &Client{strings.TrimRight(u.String(), "/") + "/panel/api/clients/", token, client}, nil
+	return &Client{strings.TrimRight(u.String(), "/") + "/panel/api/", token, client}, nil
 }
 
 func (c *Client) request(ctx context.Context, method, path string, body, into any) error {
+	return c.master(ctx, method, "clients/"+path, body, into)
+}
+
+func (c *Client) master(ctx context.Context, method, path string, body, into any) error {
 	var b io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)

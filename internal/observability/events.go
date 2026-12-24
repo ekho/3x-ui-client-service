@@ -40,7 +40,7 @@ func Audit(db *sql.DB, next http.Handler) http.Handler {
 			return
 		}
 		switch r.URL.Path {
-		case "/admin/issue", "/admin/revoke", "/api/auth/activate", "/api/auth/login", "/api/auth/recover", "/api/auth/change", "/api/auth/trust", "/api/auth/revoke", "/api/auth/logout", "/api/devices/unlink", "/api/devices/block", "/api/devices/unblock", "/api/passkeys/remove", "/api/passkeys/register/finish", "/api/passkeys/recover/finish", "/api/subscriptions/reissue":
+		case "/admin/issue", "/admin/revoke", "/api/auth/activate", "/api/auth/login", "/api/auth/recover", "/api/auth/change", "/api/auth/trust", "/api/auth/revoke", "/api/auth/logout", "/api/devices/unlink", "/api/devices/block", "/api/devices/unblock", "/api/passkeys/remove", "/api/passkeys/register/finish", "/api/passkeys/recover/finish", "/api/subscriptions/rotate", "/admin/subscriptions/protect", "/admin/subscriptions/restore", "/admin/subscriptions/emergency", "/admin/subscriptions/exclude":
 		default:
 			next.ServeHTTP(w, r)
 			return

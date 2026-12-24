@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekho/client-service/internal/model"
-	"github.com/ekho/client-service/internal/storage"
+	"github.com/ekho/3x-ui-client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/storage"
 )
 
 const account = "AAAA-BBBB-CCCC"
@@ -23,6 +24,7 @@ type panelFake struct {
 	writes                                     []string
 	oldStillLive, nodesOffline, preflightError bool
 	preflightRuns                              int
+	cutoff                                     time.Time
 }
 
 func (p *panelFake) Get(context.Context, string) (model.Client, error) { return p.client, nil }
@@ -69,8 +71,20 @@ func (p *panelFake) Preflight(context.Context, model.Client) ([]byte, error) {
 	}
 	return []byte("snapshot"), nil
 }
-func (p *panelFake) Verify(_ context.Context, b, a model.Client, proof []byte) error {
-	if b.UUID == a.UUID || b.SubID == a.SubID || p.nodesOffline || string(proof) != "snapshot" {
+func (p *panelFake) EmergencyPreflight(context.Context, model.Client) ([]byte, error) {
+	return []byte("snapshot"), nil
+}
+func (p *panelFake) CanExcludeSet(proof []byte, nodes []string) bool {
+	return string(proof) == "snapshot" && len(nodes) == 1 && nodes[0] == "2"
+}
+func (p *panelFake) VerifySince(_ context.Context, b, a model.Client, proof []byte, cutoff time.Time, excluded []string) error {
+	if cutoff.IsZero() || (!p.cutoff.IsZero() && !p.cutoff.Equal(cutoff)) {
+		return errors.New("verification cutoff moved")
+	}
+	p.cutoff = cutoff
+	omitted := len(excluded) == 1 && excluded[0] == "2"
+
+	if b.UUID == a.UUID || b.SubID == a.SubID || (p.nodesOffline && !omitted) || string(proof) != "snapshot" {
 		return errors.New("unverified")
 	}
 	return nil
@@ -79,6 +93,7 @@ func (p *panelFake) Verify(_ context.Context, b, a model.Client, proof []byte) e
 type sessionFake struct {
 	proof   bool
 	revoked int
+	admin   bool
 }
 
 func (s *sessionFake) Verify(_ context.Context, cookie string) (model.Identity, error) {
@@ -95,7 +110,7 @@ func (s *sessionFake) Consume(context.Context, model.Identity) error {
 	return nil
 }
 func (s *sessionFake) RevokeAll(_ context.Context, id, except string) error {
-	if id != account || except != "current" {
+	if id != account || (s.admin && except != "") || (!s.admin && except != "current") {
 		return errors.New("wrong session")
 	}
 	s.revoked++
@@ -129,12 +144,18 @@ func fixture(t *testing.T) (*Service, *panelFake, *sessionFake) {
 }
 func call(t *testing.T, s *Service, method, raw, cookie string, status int, want string) {
 	t.Helper()
-	req := httptest.NewRequest(method, "/api/subscriptions/reissue", strings.NewReader(raw))
+	req := httptest.NewRequest(method, "/api/subscriptions/rotate", strings.NewReader(raw))
 	req.AddCookie(&http.Cookie{Name: "cs_session", Value: cookie})
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, req)
-	if rec.Code != status || rec.Body.String() != `{"status":"`+want+`"}`+"\n" || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+	var result struct {
+		Status  string `json:"status"`
+		Started int64  `json:"started_at"`
+	}
+	dec := json.NewDecoder(rec.Body)
+	dec.DisallowUnknownFields()
+	if rec.Code != status || dec.Decode(&result) != nil || result.Status != want || ((want == "pending" || want == "complete") != (result.Started > 0)) || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
 		t.Fatalf("%d: %s", rec.Code, rec.Body.String())
 	}
 }

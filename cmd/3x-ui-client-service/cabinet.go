@@ -10,15 +10,15 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ekho/client-service/internal/auth"
-	"github.com/ekho/client-service/internal/cabinet"
-	"github.com/ekho/client-service/internal/devices"
-	"github.com/ekho/client-service/internal/model"
-	"github.com/ekho/client-service/internal/observability"
-	"github.com/ekho/client-service/internal/passkeys"
-	"github.com/ekho/client-service/internal/storage"
-	"github.com/ekho/client-service/internal/subscriptions"
-	"github.com/ekho/client-service/internal/support"
+	"github.com/ekho/3x-ui-client-service/internal/auth"
+	"github.com/ekho/3x-ui-client-service/internal/cabinet"
+	"github.com/ekho/3x-ui-client-service/internal/devices"
+	"github.com/ekho/3x-ui-client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/observability"
+	"github.com/ekho/3x-ui-client-service/internal/passkeys"
+	"github.com/ekho/3x-ui-client-service/internal/storage"
+	"github.com/ekho/3x-ui-client-service/internal/subscriptions"
+	"github.com/ekho/3x-ui-client-service/internal/support"
 )
 
 type privateAPI struct {
@@ -27,6 +27,7 @@ type privateAPI struct {
 	accounts   *cabinet.Service
 	sessions   *auth.Service
 	chat       *support.Service
+	rotation   *subscriptions.Service
 }
 
 func (a *app) open(parent context.Context) (*privateAPI, error) {
@@ -64,7 +65,7 @@ func (a *app) open(parent context.Context) (*privateAPI, error) {
 		return support.Lifecycle(ctx, tx, id, event)
 	}
 	sessions, err := auth.New(db, auth.Config{Lookup: accounts, Check: accounts.Check, Resolve: func(ctx context.Context, key string) (string, error) {
-		cl, e := a.panel.Resolve(ctx, key)
+		cl, e := a.resolvePublic(ctx, key)
 		if e != nil {
 			return "", e
 		}
@@ -83,6 +84,31 @@ func (a *app) open(parent context.Context) (*privateAPI, error) {
 	}
 	mux := http.NewServeMux()
 	h := &privateAPI{db: db, accounts: accounts, sessions: sessions, api: auth.WithBrowser(observability.Audit(db, mux)), admin: observability.Audit(db, sessions.AdminHandler())}
+	if c.Rotation {
+		keys := map[string][]byte{}
+		if c.PreviousRotationVersion != "" {
+			keys[c.PreviousRotationVersion] = c.Key("PREVIOUS_ROTATION_KEY")
+		}
+		h.rotation, err = subscriptions.New(subscriptions.Config{
+			DB: db, Panel: a.panel, Sessions: sessions, Live: accounts.Live, Verifier: a.panel,
+			Key: c.Key("ROTATION_KEY"), Version: c.RotationVersion, Previous: keys,
+			OnRotated: func(ctx context.Context, tx *sql.Tx, id, event string) error {
+				if e := devices.OnLifecycle(ctx, tx, id, event); e != nil {
+					return e
+				}
+				return observability.Lifecycle(ctx, tx, event)
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		accounts.MatchesRotation = h.rotation.MatchesRotation
+		mux.Handle("/api/subscriptions/rotate", a.limits.Middleware(h.rotation))
+		admin := http.NewServeMux()
+		admin.Handle("/admin/subscriptions/", h.rotation.AdminHandler())
+		admin.Handle("/", sessions.AdminHandler())
+		h.admin = observability.Audit(db, admin)
+	}
 	mux.Handle("/api/auth/", sessions.Handler())
 	mux.HandleFunc("GET /api/account", h.account)
 	if c.Passkeys {
@@ -102,7 +128,7 @@ func (a *app) open(parent context.Context) (*privateAPI, error) {
 		mux.Handle("/api/devices/", d)
 	}
 	if c.Chat {
-		chat, e := support.New(db, support.Config{URL: c.Secrets["CHAT_URL"], Username: c.Secrets["CHAT_USERNAME"], Password: c.Secrets["CHAT_PASSWORD"], TicketKey: c.Key("CHAT_KEY"), PreviousTicketKey: c.Key("PREVIOUS_CHAT_KEY"), PreviousUntil: c.Until["CHAT_KEY"], Lookup: accounts, Sessions: sessions, Resolve: a.panel.Resolve, Check: accounts.CheckAccess, ContractV1: true, Limit: a.limits})
+		chat, e := support.New(db, support.Config{URL: c.Secrets["CHAT_URL"], Username: c.Secrets["CHAT_USERNAME"], Password: c.Secrets["CHAT_PASSWORD"], TicketKey: c.Key("CHAT_KEY"), PreviousTicketKey: c.Key("PREVIOUS_CHAT_KEY"), PreviousUntil: c.Until["CHAT_KEY"], Lookup: accounts, Sessions: sessions, Resolve: a.resolvePublic, Check: accounts.CheckAccess, ContractV1: true, Limit: a.limits})
 		if e != nil {
 			return nil, e
 		}
@@ -119,6 +145,11 @@ func (h *privateAPI) sync(ctx context.Context) {
 		run, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		if e := observability.Expire(run, h.db); e != nil {
 			log.Print("security event expiry pending")
+		}
+		if h.rotation != nil {
+			if e := h.rotation.Reconcile(run); e != nil {
+				log.Print("protection reconciliation pending")
+			}
 		}
 		if e := h.accounts.Sync(run); e != nil {
 			log.Print("panel synchronization incomplete")
@@ -155,17 +186,26 @@ func (h *privateAPI) account(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
-	if pending {
-		w.WriteHeader(409)
+	var protected bool
+	if err = h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM protection_history WHERE account_id=$1 AND restored_at=0)", user.AccountID).Scan(&protected); err != nil {
+		w.WriteHeader(503)
 		return
 	}
-	cl, err := h.accounts.Live(ctx, user.AccountID)
-	if err != nil {
-		w.WriteHeader(403)
-		return
+	data := map[string]any{"id": user.AccountID, "rotation_enabled": h.rotation != nil, "protected": protected, "pending": pending}
+	if !pending {
+		cl, e := h.accounts.Check(ctx, user.AccountID)
+		if e != nil {
+			w.WriteHeader(403)
+			return
+		}
+		if !protected && cl.Enabled {
+			data["subId"] = cl.SubID
+		}
+		data["upload"], data["download"], data["total"], data["expiry"] = cl.Upload, cl.Download, cl.Total, cl.Expiry
+		data["enabled"], data["limitHWID"] = cl.Enabled && !protected, cl.LimitHWID
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"id": user.AccountID, "subId": cl.SubID, "upload": cl.Upload, "download": cl.Download, "total": cl.Total, "expiry": cl.Expiry, "enabled": cl.Enabled, "limitHWID": cl.LimitHWID})
+	_ = json.NewEncoder(w).Encode(data)
 }
 func (a *app) admin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -189,5 +229,6 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
 	h.admin.ServeHTTP(w, r)
 }

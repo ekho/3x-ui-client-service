@@ -1,15 +1,20 @@
-# client-service
+# 3x-ui-client-service
 
 A self-hosted Go subscription gateway and client portal for 3x-ui. This is an
 early integration release. Validate with synthetic accounts on an isolated
 panel before considering a migration. No deployment credentials are included.
 
+The Go module, binary and GHCR image use the name **3x-ui-client-service**.
+Deploy `ghcr.io/ekho/3x-ui-client-service` by version and digest. Existing
+`CLIENT_SERVICE_*` settings and the default SQLite filename are retained
+for compatibility. Preserve the existing data volume when changing image names.
+
 ## Local checks
 
 ```sh
 go test -race ./...
-docker build -t client-service:local .
-docker run --rm -p 127.0.0.1:8080:8080 client-service:local
+docker build -t 3x-ui-client-service:local .
+docker run --rm -p 127.0.0.1:8080:8080 3x-ui-client-service:local
 curl --fail http://127.0.0.1:8080/__health
 ```
 
@@ -42,6 +47,8 @@ a mounted secret. Using both is an error. File contents must be readable by UID
 | DB_DSN | Optional secret PostgreSQL connection string. A connection error never switches databases |
 | PIN_PEPPER, SESSION_KEY | Independent secrets of at least 32 random bytes for cabinet access |
 | DEVICES_ENABLED, PASSKEYS_ENABLED | Optional cabinet modules |
+| ROTATION_ENABLED, ROTATION_KEY | Opt-in full reissue, requires cabinet and an independent 32-byte secret |
+| ROTATION_VERSION, PREVIOUS_ROTATION_VERSION, PREVIOUS_ROTATION_KEY | Current key label (default v1) and optional earlier version and key for unfinished operations |
 | ADMIN_ENABLED, ADMIN_API_TOKEN | Dedicated administrator listener and separate secret of at least 32 random bytes |
 | ACTIVATION_ENABLED, OTP_KEY | Operator-issued codes, disabled until a trusted operator channel exists |
 | CHAT_V1_ENABLED, CHAT_URL, CHAT_USERNAME, CHAT_PASSWORD, CHAT_KEY | Require a compatible [support workflow](internal/support/README.md). Leave disabled for legacy workflows |
@@ -60,8 +67,8 @@ before upgrading. A disconnected cabinet fails closed while independently
 authorized subscriptions can still be fetched. Health reports process
 liveness only. No fallback to stored VPN configurations is supported.
 
-The rotation coordinator is tested against synthetic verifiers. No production
-node verifier ships in this release, so reissue is not exposed. Device blocking
+See [rotation and operator controls](docs/rotation.md) before enabling reissue.
+Master status confirms synchronization only. Device blocking
 requires a panel adapter that can distinguish administrator and user actions.
 No chat workflow, operator bot, reverse proxy or 3x-ui instance is bundled.
 Keep activation disabled until operator verification is available. The included

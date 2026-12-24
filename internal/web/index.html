@@ -57,8 +57,11 @@
 {{if .Auth}}<button class="secondary" id="sign">Войти в кабинет</button>{{end}}</div>
 {{if .Auth}}
 <div id="private" hidden><section><h2 id="heading">Кабинет</h2><p id="stats"></p>
-{{if .Subscriptions}}<button class="secondary" id="rotate">Перевыпустить подписку</button><p id="rotation"></p>{{end}}</section>
-{{if .Devices}}<section><h2>Мои устройства</h2><div id="devices"></div></section>{{end}}
+<div id="rotation" role="status" aria-live="polite"></div>
+{{if .Subscriptions}}<button class="secondary" id="rotate" hidden>Перевыпустить подписку</button>
+<button class="secondary" id="refreshRotation" hidden>Проверить статус</button>{{end}}
+<a id="rotationHelp" href="/support" hidden>Обратиться в поддержку</a></section>
+{{if .Devices}}<section id="devicePanel"><h2>Мои устройства</h2><div id="devices"></div></section>{{end}}
 <section><h2>Безопасность</h2>
 <details><summary>Изменить PIN</summary><form id="change">
 <label>Текущий PIN<input type="password" id="current" autocomplete="current-password" inputmode="numeric" required maxlength="6"></label>
@@ -69,7 +72,7 @@
 <button id="logout" class="secondary">Выйти из кабинета</button></section></div>{{end}}
 </main>
 <dialog id="modal"><form method="dialog"><button class="secondary">Закрыть</button></form><canvas id="canvas" aria-label="QR-код подписки"></canvas></dialog>
-<dialog id="confirm"><h2>Подтверждение</h2><p id="hint"></p><form id="verify">
+<dialog id="confirm" aria-labelledby="confirmTitle" aria-describedby="hint"><h2 id="confirmTitle">Подтверждение</h2><p id="hint"></p><form id="verify">
 <label>PIN-код<input type="password" id="check" inputmode="numeric" maxlength="6" autocomplete="current-password" required></label><p role="alert" id="problem"></p>
 <button>Подтвердить</button>{{if .Passkeys}}<button class="secondary passkey" type="button" id="confirmPass">Подтвердить через Passkey</button>{{end}}
 <button type="button" class="secondary" id="cancel">Отмена</button></form></dialog>

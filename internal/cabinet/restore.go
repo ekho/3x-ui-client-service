@@ -3,8 +3,6 @@ package cabinet
 import (
 	"context"
 	"database/sql"
-
-	"github.com/ekho/client-service/internal/model"
 )
 
 // Restore is an internal operation for a verified operator only. It never
@@ -14,11 +12,11 @@ func (s *Service) Restore(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := readBinding(s.db.QueryRowContext(ctx, projection+" WHERE a.id=$1", id))
-	if err != nil || b.State != Archived || b.generation <= 0 || s.OnLifecycle == nil {
+	if err != nil || b.State != Archived || b.reason == "suspended" || b.generation <= 0 || s.OnLifecycle == nil {
 		return ErrDenied
 	}
 	c, err := s.panel.Get(ctx, b.Email)
-	if err != nil || !s.verified(b, c) {
+	if err != nil || (!c.Enabled && !b.protected) || !s.eligible(c) || !b.sameOwner(c) || !b.sameKeys(c) {
 		return ErrDenied
 	}
 
@@ -31,12 +29,7 @@ func (s *Service) Restore(ctx context.Context, id string) error {
 	if err != nil || fresh != b || s.now().Unix()-fresh.archived >= retentionSeconds {
 		return ErrDenied
 	}
-	var pending bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM subscription_operations
- WHERE account_id=$1 AND status='pending')`, id).Scan(&pending); err != nil {
-		return err
-	}
-	if pending {
+	if b.rotating {
 		return ErrDenied
 	}
 	// Purge all authenticators again, including codes issued prior to archive.
@@ -49,9 +42,4 @@ func (s *Service) Restore(ctx context.Context, id string) error {
 		return err
 	}
 	return tx.Commit()
-}
-
-func (s *Service) verified(b binding, c model.Client) bool {
-	return c.Email == b.Email && c.Enabled && s.eligible(c) && b.matches(c) &&
-		b.SubIDHash == fingerprint(c.SubID) && b.uuidHash == fingerprint(c.UUID)
 }

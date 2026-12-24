@@ -1,7 +1,7 @@
 # Release operations
 
 GitHub-hosted CI has no production credentials. The public Docker image is
-`ghcr.io/ekho/client-service`. The release job is the only publisher. Deployment
+`ghcr.io/ekho/3x-ui-client-service`. The release job is the only publisher. Deployment
 uses the version and recorded SHA-256 index digest in a separate infrastructure
 repository. No release triggers a production deployment.
 

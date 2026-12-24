@@ -1,4 +1,4 @@
-module github.com/ekho/client-service
+module github.com/ekho/3x-ui-client-service
 
 go 1.27.0
 

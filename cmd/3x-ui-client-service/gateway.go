@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/ekho/client-service/internal/config"
-	"github.com/ekho/client-service/internal/gateway"
-	"github.com/ekho/client-service/internal/profiles"
-	"github.com/ekho/client-service/internal/security"
-	"github.com/ekho/client-service/internal/web"
-	"github.com/ekho/client-service/internal/xui"
+	"github.com/ekho/3x-ui-client-service/internal/config"
+	"github.com/ekho/3x-ui-client-service/internal/gateway"
+	"github.com/ekho/3x-ui-client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/profiles"
+	"github.com/ekho/3x-ui-client-service/internal/security"
+	"github.com/ekho/3x-ui-client-service/internal/web"
+	"github.com/ekho/3x-ui-client-service/internal/xui"
 	"log"
 	"net"
 	"net/http"
@@ -39,7 +40,7 @@ func newApp(c config.Config) (*app, error) {
 			return nil, err
 		}
 	}
-	a.portal, err = web.New(web.Config{Title: c.Title, PublicURL: c.Public, RawPath: c.Raw, SupportURL: c.SupportURL, Auth: c.Cabinet, Devices: c.Devices, Passkeys: c.Passkeys, Support: c.Chat, Activation: c.Activation})
+	a.portal, err = web.New(web.Config{Subscriptions: c.Rotation, Title: c.Title, PublicURL: c.Public, RawPath: c.Raw, SupportURL: c.SupportURL, Auth: c.Cabinet, Devices: c.Devices, Passkeys: c.Passkeys, Support: c.Chat, Activation: c.Activation})
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +82,7 @@ func newApp(c config.Config) (*app, error) {
 		}
 		a.gateway = a.limits.Subscription(func(r *http.Request) string { k, _ := gateway.Match(r, g); return k }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			k, html := gateway.Match(r, g)
-			if !html || k == "" {
+			if k == "" || (!html && a.panel == nil && !a.c.Cabinet) {
 				h.ServeHTTP(w, r)
 				return
 			}
@@ -89,7 +90,7 @@ func newApp(c config.Config) (*app, error) {
 				w.WriteHeader(503)
 				return
 			}
-			cl, e := a.panel.Resolve(r.Context(), k)
+			cl, e := a.resolvePublic(r.Context(), k)
 			if errors.Is(e, xui.ErrMissing) {
 				a.limits.Missing(r, k)
 				http.NotFound(w, r)
@@ -97,6 +98,10 @@ func newApp(c config.Config) (*app, error) {
 			}
 			if e != nil {
 				w.WriteHeader(503)
+				return
+			}
+			if !html {
+				h.ServeHTTP(w, r)
 				return
 			}
 			var slots []int64
@@ -187,6 +192,9 @@ func (a *app) connect(ctx context.Context) {
 		h, e := a.open(ctx)
 		if e == nil {
 			a.private.Store(h)
+			if h.rotation != nil {
+				go h.rotation.Run(ctx)
+			}
 			h.sync(ctx)
 			return
 		}
@@ -197,4 +205,35 @@ func (a *app) connect(ctx context.Context) {
 		case <-time.After(30 * time.Second):
 		}
 	}
+}
+
+// SubID changes during rotation. Gate the current identity from the master
+// across every format, including HTML. During a cabinet DB outage, existing
+// panel rights still apply. A live database with a broken query fails closed.
+func (a *app) restricted(ctx context.Context, clientID int64) bool {
+	h := a.private.Load()
+	if h == nil {
+		return false
+	}
+	var blocked bool
+	err := h.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions s
+ WHERE s.client_id=$1 AND (
+ EXISTS(SELECT 1 FROM protection_history p WHERE p.account_id=s.account_id AND p.restored_at=0)
+ OR EXISTS(SELECT 1 FROM subscription_operations o WHERE o.account_id=s.account_id AND o.status='pending')
+ ))`, clientID).Scan(&blocked)
+	if err != nil {
+		return ctx.Err() != nil || h.db.PingContext(ctx) == nil
+	}
+	return blocked
+}
+
+func (a *app) resolvePublic(ctx context.Context, key string) (model.Client, error) {
+	cl, e := a.panel.Resolve(ctx, key)
+	if e != nil {
+		return model.Client{}, e
+	}
+	if cl.SubID != key || !cl.Enabled || a.restricted(ctx, cl.ID) {
+		return model.Client{}, xui.ErrMissing
+	}
+	return cl, nil
 }

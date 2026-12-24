@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/ekho/client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/model"
 )
 
 const quarantineSeconds = int64(24 * time.Hour / time.Second)
@@ -42,6 +42,16 @@ func (s *Service) Sync(ctx context.Context) error {
 		emails[c.Email] = true
 		keys[c.SubID] = true
 	}
+	// A rotation may have replaced both secrets already. Check its proof
+	// before opening a transaction (SQLite uses a single connection).
+	confirmed := make(map[string]bool)
+	for id, op := range before {
+		if c, found := current[op.client]; op.pending && found && s.MatchesRotation != nil {
+			if ok, err := s.MatchesRotation(ctx, id, c); err == nil {
+				confirmed[id] = ok
+			}
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return err
@@ -71,10 +81,16 @@ func (s *Service) Sync(ctx context.Context) error {
 	for _, b := range bindings {
 		c, found := current[b.ClientID]
 		delete(current, b.ClientID)
-		if before[b.ID] != after[b.ID] || (after[b.ID].pending && found && c.Enabled && b.State == Active) {
+		if before[b.ID] != after[b.ID] {
 			continue
 		}
-		if err := s.reconcile(ctx, tx, b, c, found, now); err != nil {
+		attested, checked := confirmed[b.ID]
+		if b.rotating && !checked && found && b.sameOwner(c) && !b.matches(c) {
+			// A temporary inability to read a pending operation does not
+			// prove identity substitution. Deny access, defer this binding.
+			continue
+		}
+		if err := s.reconcile(ctx, tx, b, c, found, attested, now); err != nil {
 			return err
 		}
 	}
@@ -112,7 +128,7 @@ func (s *Service) event(ctx context.Context, tx *sql.Tx, id, event string) error
 	return s.OnLifecycle(ctx, tx, id, event)
 }
 
-func (s *Service) reconcile(ctx context.Context, tx *sql.Tx, b binding, c model.Client, found bool, now int64) error {
+func (s *Service) reconcile(ctx context.Context, tx *sql.Tx, b binding, c model.Client, found, confirmed bool, now int64) error {
 	previous := b.State
 	// A human must resolve contradictory identities and approve restores.
 	if previous == Archived || b.reason == "identity" {
@@ -127,26 +143,43 @@ func (s *Service) reconcile(ctx context.Context, tx *sql.Tx, b binding, c model.
 			b.missing = now
 		}
 		b.scans++
-		b.State, b.reason = Quarantined, "missing"
+		// Keep restrictions that still matter if the very same record
+		// reappears. Quarantine must never lift an independent suspension.
+		switch {
+		case b.protected && (previous == Suspended || b.reason == "suspended"):
+			b.reason = "suspended"
+		case b.reason != "commercial":
+			b.reason = "missing"
+		}
+		b.State = Quarantined
 		if b.scans >= 3 && now-b.missing >= quarantineSeconds {
 			b.State, b.archived = Archived, now
 		}
-	case !s.eligible(c) || !b.matches(c) || (previous == Quarantined &&
-		(b.generation <= 0 || fingerprint(c.SubID) != b.SubIDHash || fingerprint(c.UUID) != b.uuidHash)):
+	case !s.eligible(c) || b.identityConflict(c, confirmed):
 		b.State, b.reason = Quarantined, "identity"
 	default:
+		commercial := !c.Enabled && b.commercial(c, s.now().UnixMilli())
+		suspended := b.protected && (previous == Suspended || b.reason == "suspended")
 		b.State, b.reason, b.scans, b.missing = b.resume, "", 0, 0
-		if !c.Enabled {
+		switch {
+		case suspended:
+			b.State = Suspended
+		case commercial:
+			b.reason = "commercial"
+		case !c.Enabled && !b.protected:
 			b.State = Suspended
 		}
-		rotated := b.SubIDHash != fingerprint(c.SubID) || b.uuidHash != fingerprint(c.UUID)
-		if rotated {
-			if err := s.event(ctx, tx, b.ID, Rotated); err != nil {
+		// During an operation the coordinator alone commits new hashes.
+		// External edits while protected must be reviewed, never adopted.
+		if !b.rotating && !b.protected {
+			if !b.sameKeys(c) {
+				if err := s.event(ctx, tx, b.ID, Rotated); err != nil {
+					return err
+				}
+			}
+			if err := update(ctx, tx, b.ID, c, now); err != nil {
 				return err
 			}
-		}
-		if err := update(ctx, tx, b.ID, c, now); err != nil {
-			return err
 		}
 	}
 	if b.State != previous && (b.State == Suspended || b.State == Quarantined || b.State == Archived) {
@@ -160,9 +193,24 @@ func (s *Service) reconcile(ctx context.Context, tx *sql.Tx, b binding, c model.
 	return err
 }
 
+func (b binding) identityConflict(c model.Client, confirmed bool) bool {
+	if b.rotating || b.protected {
+		if !b.sameOwner(c) {
+			return true
+		}
+		if b.rotating && confirmed {
+			return false
+		}
+		// Never infer ownership from a reused panel ID or email. Leave an
+		// unverified partial operation frozen, including its original hashes.
+	}
+	return !b.matches(c) || (b.State == Quarantined && (b.generation <= 0 || !b.sameKeys(c)))
+}
+
 type rotation struct {
-	pending           bool
-	subHash, uuidHash string
+	client                  int64
+	pending                 bool
+	subHash, uuidHash, hold string
 }
 
 type querier interface {
@@ -170,8 +218,11 @@ type querier interface {
 }
 
 func rotationSnapshot(ctx context.Context, db querier) (map[string]rotation, error) {
-	rows, err := db.QueryContext(ctx, `SELECT o.account_id,o.status='pending',s.sub_id_hash,s.uuid_hash
- FROM subscription_operations o JOIN subscriptions s ON s.account_id=o.account_id`)
+	rows, err := db.QueryContext(ctx, `SELECT s.account_id,s.client_id,COALESCE(o.status='pending',false),
+ s.sub_id_hash,s.uuid_hash,COALESCE(p.id,'')
+ FROM subscriptions s LEFT JOIN subscription_operations o ON s.account_id=o.account_id
+ LEFT JOIN protection_history p ON p.account_id=s.account_id AND p.restored_at=0
+ WHERE o.account_id IS NOT NULL OR p.id IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +231,7 @@ func rotationSnapshot(ctx context.Context, db querier) (map[string]rotation, err
 	for rows.Next() {
 		var id string
 		var r rotation
-		if err := rows.Scan(&id, &r.pending, &r.subHash, &r.uuidHash); err != nil {
+		if err := rows.Scan(&id, &r.client, &r.pending, &r.subHash, &r.uuidHash, &r.hold); err != nil {
 			return nil, err
 		}
 		seen[id] = r

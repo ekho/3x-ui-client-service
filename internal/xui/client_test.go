@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekho/client-service/internal/model"
+	"github.com/ekho/3x-ui-client-service/internal/model"
 )
 
 func testClient(t *testing.T, h http.HandlerFunc) *Client {
@@ -174,6 +174,13 @@ func TestReplaceLinkAndKeys(t *testing.T) {
 	if err != nil || v.ID != 2 {
 		t.Fatal(err)
 	}
+	if err = c.SetEnabled(ctx, v, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.ReplaceLink(ctx, v, newKey); err != ErrConflict {
+		t.Fatal("stale enabled flag accepted")
+	}
+	v.Enabled = false
 	if err = c.ReplaceLink(ctx, v, newKey); err != nil {
 		t.Fatal(err)
 	}
@@ -185,6 +192,13 @@ func TestReplaceLinkAndKeys(t *testing.T) {
 	}
 	v.SubID = newKey
 	if err = c.ReplaceKeys(ctx, v, uuid); err != nil {
+		t.Fatal(err)
+	}
+	disabled, e := c.Resolve(ctx, newKey)
+	if e != nil || disabled.Enabled || disabled.UUID != uuid {
+		t.Fatal("disabled client reactivated", e)
+	}
+	if err = c.SetEnabled(ctx, disabled, true); err != nil {
 		t.Fatal(err)
 	}
 	if err = c.VerifyLink(ctx, newKey); err != ErrConflict {

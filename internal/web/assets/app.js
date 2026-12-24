@@ -9,7 +9,7 @@ const canPass =
   !!PublicKeyCredential.parseCreationOptionsFromJSON;
 let account = "",
   link = key && location.origin + base + "/" + key;
-let timer, chatMode, context;
+let timer, chatMode, context, rotationTimer;
 function notice(message) {
   const box = $("notice");
   box.hidden = false;
@@ -64,17 +64,16 @@ function add(parent, tag, text, fn) {
 function clearPrivate() {
   if (!account) return;
   account = "";
-  link = "";
+  clearTimeout(rotationTimer);
+  clearLink();
   chatMode = context = undefined;
   for (const id of ["heading", "stats", "traffic", "slots", "expiry", "status", "rotation", "chatMode"])
     if ($(id)) $(id).textContent = "";
   for (const form of document.forms) form.reset();
   $("subscription").hidden = $("support").hidden = $("private").hidden = true;
   for (const id of ["sessions", "keys", "devices", "history"]) $(id)?.replaceChildren();
-  $("modal").close();
   $("confirm").close();
-  $("add").removeAttribute("href");
-  $("manual").value = "";
+  $("hint").textContent = $("problem").textContent = "";
   $("login").hidden = false;
 }
 async function api(path, body) {
@@ -151,15 +150,27 @@ function select(value) {
   $("more").href = happ ? "https://www.happ.su/main" : "https://incy.cc/";
   if (link) $("add").href = app.toLowerCase() + "://add/" + link;
 }
-if (link) select(app);
+function clearLink() {
+  link = "";
+  $("setup").hidden = true;
+  $("add").removeAttribute("href");
+  $("manual").value = "";
+  $("manual").hidden = true;
+  $("modal").close();
+  $("canvas").width = 0;
+}
+if (link && !$("setup").hidden) select(app);
+else clearLink();
 click("happ", () => select("Happ"));
 click("incy", () => select("INCY"));
 $("os").onchange = () => select(app);
 click("copy", async () => {
+  if (!link) return;
   try {
     await navigator.clipboard.writeText(link);
     notice("Ссылка скопирована.");
   } catch {
+    if (!link) return;
     const field = $("manual");
     field.hidden = false;
     field.value = link;
@@ -168,6 +179,7 @@ click("copy", async () => {
   }
 });
 click("qr", () => {
+  if (!link) return;
   const qr = window.qrcode(0, "M");
   qr.addData(link);
   qr.make();
@@ -274,20 +286,24 @@ function confirmAccess(text, fn, pinOnly = false) {
   async function check(withPass) {
     const button = $("verify").querySelector("button");
     if (button.disabled) return;
-    button.disabled = true;
+    button.disabled = $("cancel").disabled = true;
     try {
       const pin = $("check").value;
       if (withPass) await pass("confirm");
       else if (!pinOnly) await api("auth/confirm", { pin });
       $("check").value = "";
+      if (!dialog.open || !account) return;
       await fn(pin);
       dialog.close();
     } catch (e) {
       $("problem").textContent = e.hint || "Не удалось подтвердить действие.";
     } finally {
-      button.disabled = false;
+      button.disabled = $("cancel").disabled = false;
     }
   }
+  dialog.oncancel = (e) => {
+    if ($("cancel").disabled) e.preventDefault();
+  };
   $("verify").onsubmit = (e) => {
     e.preventDefault();
     check(false);
@@ -381,6 +397,7 @@ click("enroll", () =>
 );
 async function devices(list) {
   const { devices, canBlock, limit } = list || (await api("devices"));
+  if (!account || $("devicePanel").hidden) return;
   $("devices").replaceChildren();
   if (!devices?.length) add($("devices"), "p", "Пока нет привязанных устройств.");
   if (limit > 0) $("slots").textContent = (devices || []).filter((d) => !d.blocked).length + " из " + limit;
@@ -420,75 +437,158 @@ async function devices(list) {
     if (canBlock) operation(d.blocked ? "Разблокировать" : "Заблокировать", d.blocked ? "unblock" : "block");
   }
 }
-async function rotation(state) {
-  const { status } = state || (await api("subscriptions/reissue"));
-  $("rotate").disabled = !["idle", "complete"].includes(status);
-  if (status === "pending") {
-    $("setup").hidden = true;
-    link = "";
-    $("manual").value = "";
-    $("manual").hidden = true;
-    $("add").removeAttribute("href");
-    $("modal").close();
-    $("rotation").textContent = "Обновляем подписку. Проверяем новые ключи на серверах.";
-    setTimeout(() => {
-      if (account) rotation().catch(displayError);
-    }, 5000);
-  } else if (status === "complete") {
-    $("rotation").textContent = "Перевыпуск завершён. Добавьте новую подписку на всех устройствах.";
-    await loadAccount(false);
-  } else if (status !== "idle") $("rotation").textContent = "Перевыпуск временно недоступен.";
+const rotationPath = "subscriptions/rotate";
+function rotationMessage(text, help = false) {
+  $("rotation").textContent = text;
+  $("rotationHelp").hidden = !help;
 }
+function suspendSetup(protectedAccess) {
+  clearLink();
+  $("subscription").hidden = true;
+  $("stats").textContent = "";
+  if ($("devicePanel")) {
+    $("devicePanel").hidden = true;
+    $("devices").replaceChildren();
+  }
+  if ($("rotate")) {
+    $("rotate").hidden = true;
+    $("refreshRotation").hidden = protectedAccess;
+  }
+  chatMode = context = undefined;
+}
+function pending(started) {
+  const age = Math.max(0, Date.now() / 1000 - started) || 0;
+  let delay = 3;
+  let message = "Обновляем подписку. Проверяем синхронизацию серверов.";
+  if (age >= 900) {
+    delay = age >= 3600 ? 300 : 60;
+    message = "Обновление подписки задерживается. Требуется проверка администратора.";
+  } else if (age >= 120) {
+    delay = 30;
+    message = "Обновление продолжается в фоне. Новая ссылка появится в кабинете после завершения.";
+  } else if (age >= 30) {
+    delay = 10;
+    message = "Обновление занимает больше времени, чем обычно. Можно закрыть страницу и вернуться позже.";
+  }
+  rotationMessage(message, age >= 900);
+  clearTimeout(rotationTimer);
+  rotationTimer = setTimeout(checkRotation, delay * 1000);
+}
+let checking = false;
+async function checkRotation() {
+  if (!account || checking) return;
+  checking = true;
+  clearTimeout(rotationTimer);
+  try {
+    const state = await api(rotationPath);
+    if (!account) return;
+    if (state.status === "pending") pending(state.started_at);
+    else if (["idle", "complete"].includes(state.status)) await loadAccount(false, state.status === "complete");
+    else throw new Error("unknown rotation status");
+  } catch {
+    if (!account) return;
+    rotationMessage("Не удалось проверить статус. Повторим проверку через 30 секунд.", true);
+    rotationTimer = setTimeout(checkRotation, 30000);
+  } finally {
+    checking = false;
+  }
+}
+click("refreshRotation", checkRotation);
 click("rotate", () =>
   confirmAccess(
-    "Старая ссылка и ключи перестанут работать. Сохраните ID кабинета " +
-      account +
-      ". Вам придётся добавить подписку на всех устройствах заново.",
+    "Сохраните ID кабинета " + account +
+      ". Старая ссылка и ключи перестанут работать. Другие сеансы завершатся. " +
+      "Заново добавьте подписку в Happ или INCY на каждом устройстве после перевыпуска.",
     async () => {
-      await rotation(await api("subscriptions/reissue", { acknowledge: true }));
+      let state;
+      try {
+        state = await api(rotationPath, { acknowledge: true });
+      } catch (e) {
+        if (e.status && e.status < 500) throw e;
+        // A lost response does not imply the server rejected the operation.
+      }
+      if (!account) return;
+      suspendSetup(false);
+      pending(state?.started_at);
+      if (!state) {
+        // Re-read the authoritative account before offering the old link again.
+        try {
+          if (await loadAccount(false))
+            rotationMessage(
+              "Перевыпуск временно недоступен. Если ваша ссылка попала к посторонним, " +
+                "обратитесь в поддержку для экстренного отзыва доступа.",
+              true,
+            );
+        } catch {
+          await checkRotation();
+        }
+      } else if (state.status === "complete") await checkRotation();
     },
   ),
 );
-async function loadAccount(first = true) {
-  let data;
-  try {
-    data = await api("account");
-  } catch (e) {
-    if (e.status !== 409 || !$("rotate")) throw e;
-    const session = await api("auth/sessions");
-    if (!routeID) {
-      enter(session);
-      return;
-    }
-    if (session.account !== routeID) return;
-    account = routeID;
-    $("private").hidden = false;
-    $("login").hidden = true;
-    $("heading").textContent = "Кабинет " + account;
-    await rotation({ status: "pending" });
-    return;
-  }
+async function loadAccount(first = true, completed = false) {
+  const data = await api("account");
+  if (!first && !account) return;
   if (!routeID) {
     enter({ account: data.id });
     return;
   }
-  if (data.id !== routeID) return;
+  if (data.id !== routeID) {
+    clearPrivate();
+    return;
+  }
   account = data.id;
-  link = location.origin + base + "/" + data.subId;
+  clearTimeout(rotationTimer);
+  clearLink();
   $("heading").textContent = "Кабинет " + account;
-  $("subscription").hidden = $("private").hidden = false;
+  $("private").hidden = false;
   $("login").hidden = $("sign").hidden = true;
+  sessions().catch(displayError);
+  if (first && $("keys")) passkeys().catch(displayError);
+  if (data.protected || data.pending) {
+    suspendSetup(data.protected);
+    if (data.protected) {
+      rotationMessage(
+        "VPN-доступ заблокирован в целях безопасности. Для восстановления обратитесь в поддержку. " +
+          "После восстановления заново добавьте подписку на устройствах.",
+        true,
+      );
+      if (data.pending) return;
+    } else {
+      rotationMessage("Обновляем подписку. Проверяем синхронизацию серверов.");
+      if (first) await checkRotation();
+      else pending();
+      return;
+    }
+  } else {
+    rotationMessage(completed ? "Перевыпуск завершён. Добавьте новую подписку на всех устройствах." : "");
+    if ($("rotate")) {
+      $("refreshRotation").hidden = true;
+      $("rotate").hidden = !data.rotation_enabled;
+    }
+    if ($("devicePanel")) {
+      $("devicePanel").hidden = false;
+      devices().catch(displayError);
+    }
+  }
+  $("subscription").hidden = false;
   const used = data.upload + data.download;
-  const status = !data.enabled
-    ? "Приостановлена"
-    : data.expiry > 0 && data.expiry <= Date.now()
-      ? "Срок истёк"
-      : data.total > 0 && used >= data.total
-        ? "Трафик исчерпан"
-        : "Активна";
+  const status = data.protected
+    ? "Защитная блокировка"
+    : !data.enabled
+      ? "Приостановлена"
+      : data.expiry > 0 && data.expiry <= Date.now()
+        ? "Срок истёк"
+        : data.total > 0 && used >= data.total
+          ? "Трафик исчерпан"
+          : "Активна";
   $("status").textContent = status;
-  $("setup").hidden = status !== "Активна";
-  $("inactive").hidden = status === "Активна";
+  if (status === "Активна" && data.subId) {
+    link = location.origin + base + "/" + data.subId;
+    $("setup").hidden = false;
+    select(app);
+  }
+  $("inactive").hidden = !$("setup").hidden || data.protected;
   $("expiry").textContent =
     data.expiry > 0
       ? new Date(data.expiry).toLocaleDateString("ru-RU")
@@ -506,16 +606,7 @@ async function loadAccount(first = true) {
     " Б · Отправлено " +
     data.upload.toLocaleString("ru-RU") +
     " Б";
-  select(app);
-  if (first || !$("sessions").childNodes.length) {
-    for (const load of [
-      sessions,
-      $("devices") && devices,
-      $("keys") && passkeys,
-      first && $("rotate") && rotation,
-    ])
-      if (load) load().catch(displayError);
-  }
+  return !data.protected;
 }
 if (auth === "true" && ["home", "account"].includes(mode)) {
   loadAccount().catch((e) => {
@@ -593,6 +684,7 @@ if ($("send")) {
     $("message").focus();
   }
   click("help", openChat);
+  click("rotationHelp", openChat);
   submit("send", async () => {
     const m = $("message").value.trim();
     if (m) {

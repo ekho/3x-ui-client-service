@@ -15,7 +15,8 @@ const prefix = "CLIENT_SERVICE_"
 
 type Config struct {
 	Public, Upstream, PanelURL, Raw, JSON, Clash, Title, SupportURL, RenewURL, Message, PolicyPath, SQLitePath string
-	Cabinet, Admin, Activation, Passkeys, Devices, Chat, Enforce                                               bool
+	RotationVersion, PreviousRotationVersion                                                                   string
+	Cabinet, Rotation, Admin, Activation, Passkeys, Devices, Chat, Enforce                                     bool
 	Groups                                                                                                     []string
 	Trusted                                                                                                    []netip.Prefix
 	Secrets                                                                                                    map[string]string
@@ -53,7 +54,7 @@ func Load() (Config, error) {
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return c, errors.New("invalid PUBLIC_URL")
 	}
-	for k, p := range map[string]*bool{"CABINET_ENABLED": &c.Cabinet, "ADMIN_ENABLED": &c.Admin, "ACTIVATION_ENABLED": &c.Activation, "PASSKEYS_ENABLED": &c.Passkeys, "DEVICES_ENABLED": &c.Devices, "CHAT_V1_ENABLED": &c.Chat, "ENFORCE_LIMITS": &c.Enforce} {
+	for k, p := range map[string]*bool{"ROTATION_ENABLED": &c.Rotation, "CABINET_ENABLED": &c.Cabinet, "ADMIN_ENABLED": &c.Admin, "ACTIVATION_ENABLED": &c.Activation, "PASSKEYS_ENABLED": &c.Passkeys, "DEVICES_ENABLED": &c.Devices, "CHAT_V1_ENABLED": &c.Chat, "ENFORCE_LIMITS": &c.Enforce} {
 		switch get(k, "false") {
 		case "true":
 			*p = true
@@ -62,7 +63,7 @@ func Load() (Config, error) {
 			return c, fmt.Errorf("%s must be true or false", k)
 		}
 	}
-	for _, k := range strings.Fields("DB_DSN XUI_API_TOKEN PIN_PEPPER SESSION_KEY OTP_KEY ADMIN_API_TOKEN CHAT_KEY CHAT_URL CHAT_USERNAME CHAT_PASSWORD PREVIOUS_PIN_PEPPER PREVIOUS_SESSION_KEY PREVIOUS_OTP_KEY PREVIOUS_CHAT_KEY PREVIOUS_ADMIN_API_TOKEN") {
+	for _, k := range strings.Fields("ROTATION_KEY PREVIOUS_ROTATION_KEY DB_DSN XUI_API_TOKEN PIN_PEPPER SESSION_KEY OTP_KEY ADMIN_API_TOKEN CHAT_KEY CHAT_URL CHAT_USERNAME CHAT_PASSWORD PREVIOUS_PIN_PEPPER PREVIOUS_SESSION_KEY PREVIOUS_OTP_KEY PREVIOUS_CHAT_KEY PREVIOUS_ADMIN_API_TOKEN") {
 		value, err := secret(k)
 		if err != nil {
 			return c, fmt.Errorf("%s: %w", k, err)
@@ -79,6 +80,19 @@ func Load() (Config, error) {
 				c.Until[k] = until
 			} else {
 				delete(c.Secrets, "PREVIOUS_"+k)
+			}
+		}
+	}
+	c.RotationVersion = get("ROTATION_VERSION", "v1")
+	c.PreviousRotationVersion = get("PREVIOUS_ROTATION_VERSION", "")
+	if c.Rotation {
+		if !c.Cabinet || len(c.Key("ROTATION_KEY")) != 32 || strings.TrimSpace(c.RotationVersion) == "" {
+			return c, errors.New("rotation requires cabinet, version and a 32-byte ROTATION_KEY")
+		}
+		prev := c.Secrets["PREVIOUS_ROTATION_KEY"]
+		if prev != "" || c.PreviousRotationVersion != "" {
+			if len(prev) != 32 || strings.TrimSpace(c.PreviousRotationVersion) == "" || c.PreviousRotationVersion == c.RotationVersion || prev == c.Secrets["ROTATION_KEY"] {
+				return c, errors.New("invalid previous rotation key or version")
 			}
 		}
 	}
