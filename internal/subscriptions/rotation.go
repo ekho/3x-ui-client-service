@@ -36,15 +36,16 @@ type writer interface {
 	ReplaceKeys(context.Context, model.Client, string) error
 }
 type Config struct {
-	DB        *sql.DB
-	Panel     model.Panel
-	Sessions  model.Sessions
-	Live      func(context.Context, string) (model.Client, error)
-	Key       []byte
-	Version   string
-	Previous  map[string][]byte
-	Verifier  Verifier
-	OnRotated func(context.Context, *sql.Tx, string, string) error
+	DB         *sql.DB
+	Panel      model.Panel
+	Sessions   model.Sessions
+	Live       func(context.Context, string) (model.Client, error)
+	Key        []byte
+	Version    string
+	Previous   map[string][]byte
+	Verifier   Verifier
+	Invalidate func(subIDHash string)
+	OnRotated  func(context.Context, *sql.Tx, string, string) error
 }
 type Service struct {
 	Config
@@ -169,7 +170,7 @@ func (s *Service) enqueue(ctx context.Context, id model.Identity, c model.Client
 		return err
 	}
 	preflight := s.Verifier.Preflight
-	if mode != "" {
+	if mode == "protect" || mode == "emergency" {
 		preflight = s.Verifier.EmergencyPreflight
 	}
 	evidence, err := preflight(ctx, c)
@@ -199,6 +200,9 @@ func (s *Service) enqueue(ctx context.Context, id model.Identity, c model.Client
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return errUnavailable
+	}
+	if s.Invalidate != nil {
+		s.Invalidate(digest(c.SubID))
 	}
 	s.notify()
 	return nil
@@ -250,6 +254,10 @@ func (s *Service) resume(ctx context.Context, id string) error {
 	if err = s.checkBinding(ctx, id, op.Before, op.Mode); err != nil {
 		return errPending
 	}
+	if s.Invalidate != nil {
+		defer s.Invalidate(digest(op.Before.SubID))
+		defer s.Invalidate(digest(op.SubID))
+	}
 	w := s.Panel.(writer)
 	read := func() (model.Client, error) {
 		c, e := s.Panel.Get(ctx, op.Before.Email)
@@ -277,6 +285,10 @@ func (s *Service) resume(ctx context.Context, id string) error {
 		}
 		// Even on an ambiguous API timeout, read first; never generate a second key.
 		_ = w.ReplaceLink(ctx, current, op.SubID)
+		if s.Invalidate != nil {
+			s.Invalidate(digest(current.SubID))
+			s.Invalidate(digest(op.SubID))
+		}
 		current, err = read()
 		if err != nil {
 			return err
@@ -287,6 +299,9 @@ func (s *Service) resume(ctx context.Context, id string) error {
 	}
 	if current.UUID == op.Before.UUID {
 		_ = w.ReplaceKeys(ctx, current, op.UUID)
+		if s.Invalidate != nil {
+			s.Invalidate(digest(current.SubID))
+		}
 		current, err = read()
 		if err != nil {
 			return err

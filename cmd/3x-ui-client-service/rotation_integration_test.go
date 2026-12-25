@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekho/3x-ui-client-service/internal/adminlimits"
 	"github.com/ekho/3x-ui-client-service/internal/config"
 )
 
@@ -170,6 +171,8 @@ func newRotationFixture(t *testing.T, dsn string) *rotationFixture {
 	for _, k := range []string{"SESSION_KEY", "PIN_PEPPER", "ADMIN_API_TOKEN", "OTP_KEY", "XUI_API_TOKEN"} {
 		c.Secrets[k] = strings.Repeat(k, 6)
 	}
+	// The fixture polls the private status endpoint in a tight loop.
+	c.AdminLimits, _ = adminlimits.Parse(`{"perSecond":10000}`)
 	a, err := newApp(c)
 	if err != nil {
 		t.Fatal(err)

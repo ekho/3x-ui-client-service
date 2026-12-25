@@ -302,3 +302,29 @@ func TestCompletionRollsBackOnHookFailure(t *testing.T) {
 		t.Fatal("non-idempotent resume")
 	}
 }
+
+func TestOrdinaryAdminRotationRequiresLiveNodes(t *testing.T) {
+	s, p, sessions := fixture(t)
+	ctx := t.Context()
+	sessions.admin = true
+	if _, e := s.DB.Exec("UPDATE accounts SET state='pending' WHERE id=$1", account); e != nil {
+		t.Fatal(e)
+	}
+	p.preflightError = true
+	if s.StartAdmin(ctx, account, "admin") == nil || p.preflightRuns != 1 {
+		t.Fatal("ordinary rotation skipped node availability")
+	}
+	if pending, e := Pending(ctx, s.DB, account); e != nil || pending {
+		t.Fatal("queued before preflight")
+	}
+	p.preflightError = false
+	if e := s.StartAdmin(ctx, account, "admin"); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.resume(ctx, account); e != nil {
+		t.Fatal(e)
+	}
+	if sessions.revoked != 1 || p.preflightRuns != 2 {
+		t.Fatal("wrong confirmation or session revocation")
+	}
+}

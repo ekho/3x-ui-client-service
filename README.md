@@ -41,6 +41,7 @@ a mounted secret. Using both is an error. File contents must be readable by UID
 | RULES_HOST, RULES_ORIGIN | Optional public hostname and fixed upstream for rules |
 | CONVERTER_HOST, CONVERTER_ORIGIN, CONVERTER_TEMPLATE | Optional public hostname, private converter origin and converter-local template path |
 | TRUSTED_PROXIES | Space-separated proxy CIDRs, empty by default. Allow only your proxy and sanitize forwarded headers |
+| DISABLE_FEED_CACHE | Set true to bypass the process-local subscription lookup cache. Default false. Up to 10,000 positive entries for 15 seconds without sliding renewal. Direct panel edits can take up to 15 seconds to affect downloads. HTML, account and administrative requests bypass this cache. Every download checks local restrictions and fetches its own feed with device headers. |
 | ENFORCE_LIMITS | Default false for observation. Counters are process local |
 | CABINET_ENABLED, USER_GROUPS | Enable accounts only for listed, space-separated panel groups. Use ungrouped explicitly for clients without a group |
 | SQLITE_PATH | Persistent database, default /data/client-service.db. Mount a writable directory |
@@ -76,3 +77,25 @@ Russian UI uses local QR generation and configurable branding.
 
 See [release policy](docs/releases.md). The web portal includes Kazuhiko
 Arase's MIT-licensed QR Code Generator for JavaScript.
+
+## Private administration
+
+Enable ADMIN_ENABLED with a separate ADMIN_API_TOKEN and CABINET_ENABLED.
+The versioned [OpenAPI contract](api/openapi/admin-v1.yaml) describes the
+private listener on :8081. Release assets include standalone HTML and JSON.
+The public :8080 listener never serves administrative methods. Keep activation
+disabled until user-facing authentication is ready. Protect both networks and
+never log Authorization or response bodies, especially subscriptions/link.
+
+Use one Idempotency-Key per change and keep it across retries. The operation
+journal keeps terminal records for seven days and retains unresolved changes.
+If a process stops with an ambiguous panel result, inspect manualReview and
+check the actual subscription before taking another action. Never recover an
+old credential to undo an incomplete rotation. Administrative event metadata
+expires after 90 days. The caller-supplied initiator is for attribution only.
+
+The process applies global concurrency, request and invalid-token limits.
+Category limits start in observation mode. ADMIN_ENFORCE_LIMITS enables
+enforcement after review. ADMIN_LIMITS accepts a JSON object overriding the
+[default thresholds](internal/adminlimits/config.go). All settings use the
+CLIENT_SERVICE_ prefix. Restarting resets in-memory quotas only.

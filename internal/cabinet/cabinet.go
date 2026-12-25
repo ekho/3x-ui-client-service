@@ -36,7 +36,8 @@ type Service struct {
 	now   func() time.Time
 	// Configure before starting the first sync. Only real user subscriptions
 	// should be eligible. A service identity must never receive a login.
-	Eligible func(model.Client) bool
+	Eligible   func(model.Client) bool
+	OnSnapshot func([]model.Client)
 	// MatchesRotation authenticates an intermediate panel identity against
 	// the encrypted operation. Called outside DB transactions.
 	MatchesRotation func(context.Context, string, model.Client) (bool, error)

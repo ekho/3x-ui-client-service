@@ -302,3 +302,38 @@ func (c *Client) Unlink(ctx context.Context, email string, id int64) error {
 	}
 	return ErrConflict
 }
+
+// SetDeviceBlocked uses the v3.13 administrative endpoint only. A stale
+// registration must never be treated as permission to edit its replacement.
+func (c *Client) SetDeviceBlocked(ctx context.Context, owner model.Client, selected model.Device, blocked bool) error {
+	if selected.ID <= 0 || selected.Fingerprint == "" || selected.FirstSeen <= 0 || owner.ID <= 0 {
+		return ErrInvalid
+	}
+	current, err := c.Get(ctx, owner.Email)
+	if err != nil {
+		return err
+	}
+	if current.ID != owner.ID || current.CreatedAt != owner.CreatedAt || current.SubID != owner.SubID || current.UUID != owner.UUID {
+		return ErrConflict
+	}
+	check := func(expected bool) error {
+		rows, err := c.Devices(ctx, owner.Email)
+		if err != nil {
+			return err
+		}
+		for _, d := range rows {
+			if d.ID == selected.ID && d.FirstSeen == selected.FirstSeen && d.Fingerprint == selected.Fingerprint && d.Blocked == expected {
+				return nil
+			}
+		}
+		return ErrConflict
+	}
+	if err = check(selected.Blocked); err != nil || selected.Blocked == blocked {
+		return err
+	}
+	path := "hwids/" + url.PathEscape(owner.Email) + "/" + strconv.FormatInt(selected.ID, 10) + "/block"
+	if err = c.request(ctx, http.MethodPost, path, map[string]bool{"blocked": blocked}, nil); err != nil {
+		return err
+	}
+	return check(blocked)
+}

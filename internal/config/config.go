@@ -9,14 +9,17 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/ekho/3x-ui-client-service/internal/adminlimits"
 )
 
 const prefix = "CLIENT_SERVICE_"
 
 type Config struct {
+	AdminLimits                                                                                                adminlimits.Config
 	Public, Upstream, PanelURL, Raw, JSON, Clash, Title, SupportURL, RenewURL, Message, PolicyPath, SQLitePath string
 	RotationVersion, PreviousRotationVersion                                                                   string
-	Cabinet, Rotation, Admin, Activation, Passkeys, Devices, Chat, Enforce                                     bool
+	Cabinet, Rotation, Admin, Activation, Passkeys, Devices, Chat, Enforce, DisableFeedCache                   bool
 	Groups                                                                                                     []string
 	Trusted                                                                                                    []netip.Prefix
 	Secrets                                                                                                    map[string]string
@@ -54,7 +57,11 @@ func Load() (Config, error) {
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return c, errors.New("invalid PUBLIC_URL")
 	}
-	for k, p := range map[string]*bool{"ROTATION_ENABLED": &c.Rotation, "CABINET_ENABLED": &c.Cabinet, "ADMIN_ENABLED": &c.Admin, "ACTIVATION_ENABLED": &c.Activation, "PASSKEYS_ENABLED": &c.Passkeys, "DEVICES_ENABLED": &c.Devices, "CHAT_V1_ENABLED": &c.Chat, "ENFORCE_LIMITS": &c.Enforce} {
+	c.AdminLimits, e = adminlimits.Parse(get("ADMIN_LIMITS", "{}"))
+	if e != nil {
+		return c, e
+	}
+	for k, p := range map[string]*bool{"ADMIN_ENFORCE_LIMITS": &c.AdminLimits.Enforce, "ROTATION_ENABLED": &c.Rotation, "CABINET_ENABLED": &c.Cabinet, "ADMIN_ENABLED": &c.Admin, "ACTIVATION_ENABLED": &c.Activation, "PASSKEYS_ENABLED": &c.Passkeys, "DEVICES_ENABLED": &c.Devices, "CHAT_V1_ENABLED": &c.Chat, "ENFORCE_LIMITS": &c.Enforce, "DISABLE_FEED_CACHE": &c.DisableFeedCache} {
 		switch get(k, "false") {
 		case "true":
 			*p = true

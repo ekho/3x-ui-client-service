@@ -16,10 +16,25 @@ const retentionSeconds = 30 * quarantineSeconds
 // results. Expiry of confirmed archives is independent of panel availability.
 // The reconciliation itself commits atomically on a complete scan.
 func (s *Service) Sync(ctx context.Context) error {
+	return s.sync(ctx, "")
+}
+
+// SyncAccount uses the same validated snapshot but reconciles just one known
+// binding. A targeted refresh must not create or suspend unrelated accounts.
+func (s *Service) SyncAccount(ctx context.Context, id string) error {
+	if id == "" {
+		return ErrDenied
+	}
+	return s.sync(ctx, id)
+}
+
+func (s *Service) sync(ctx context.Context, only string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.expireArchives(ctx); err != nil {
-		return err
+	if only == "" {
+		if err := s.expireArchives(ctx); err != nil {
+			return err
+		}
 	}
 	// Do not hold any DB connection during a panel call. If rotation spans
 	// the call, defer that binding to avoid applying a stale snapshot.
@@ -41,6 +56,12 @@ func (s *Service) Sync(ctx context.Context) error {
 		current[c.ID] = c
 		emails[c.Email] = true
 		keys[c.SubID] = true
+	}
+	if err := s.enforceBlocks(ctx, current, only); err != nil {
+		return err
+	}
+	if s.OnSnapshot != nil {
+		s.OnSnapshot(clients)
 	}
 	// A rotation may have replaced both secrets already. Check its proof
 	// before opening a transaction (SQLite uses a single connection).
@@ -79,6 +100,9 @@ func (s *Service) Sync(ctx context.Context) error {
 	}
 	now := s.now().Unix()
 	for _, b := range bindings {
+		if only != "" && b.ID != only {
+			continue
+		}
 		c, found := current[b.ClientID]
 		delete(current, b.ClientID)
 		if before[b.ID] != after[b.ID] {
@@ -93,6 +117,9 @@ func (s *Service) Sync(ctx context.Context) error {
 		if err := s.reconcile(ctx, tx, b, c, found, attested, now); err != nil {
 			return err
 		}
+	}
+	if only != "" {
+		return tx.Commit()
 	}
 	for _, c := range current {
 		if !s.eligible(c) {
@@ -131,7 +158,7 @@ func (s *Service) event(ctx context.Context, tx *sql.Tx, id, event string) error
 func (s *Service) reconcile(ctx context.Context, tx *sql.Tx, b binding, c model.Client, found, confirmed bool, now int64) error {
 	previous := b.State
 	// A human must resolve contradictory identities and approve restores.
-	if previous == Archived || b.reason == "identity" {
+	if previous == Archived || b.reason == "identity" || b.reason == "admin" {
 		return nil
 	}
 	if previous == Pending || previous == Active {

@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
+	"github.com/ekho/3x-ui-client-service/internal/admin"
 	"log"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/ekho/3x-ui-client-service/internal/auth"
@@ -22,12 +23,15 @@ import (
 )
 
 type privateAPI struct {
-	db         *sql.DB
-	api, admin http.Handler
-	accounts   *cabinet.Service
-	sessions   *auth.Service
-	chat       *support.Service
-	rotation   *subscriptions.Service
+	db                 *sql.DB
+	operations         admin.Store
+	lastSync, failures atomic.Int64
+	devices            http.Handler
+	api, admin         http.Handler
+	accounts           *cabinet.Service
+	sessions           *auth.Service
+	chat               *support.Service
+	rotation           *subscriptions.Service
 }
 
 func (a *app) open(parent context.Context) (*privateAPI, error) {
@@ -45,6 +49,11 @@ func (a *app) open(parent context.Context) (*privateAPI, error) {
 		}
 	}()
 	accounts := cabinet.New(db, a.panel)
+	var invalidate func(string)
+	if a.feeds != nil {
+		accounts.OnSnapshot = a.feeds.reconcile
+		invalidate = a.feeds.invalidate
+	}
 	accounts.Eligible = func(cl model.Client) bool {
 		g := cl.Group
 		if g == "" {
@@ -84,13 +93,19 @@ func (a *app) open(parent context.Context) (*privateAPI, error) {
 	}
 	mux := http.NewServeMux()
 	h := &privateAPI{db: db, accounts: accounts, sessions: sessions, api: auth.WithBrowser(observability.Audit(db, mux)), admin: observability.Audit(db, sessions.AdminHandler())}
+	h.operations = admin.Store{DB: db, Completed: a.adminLimits.Completed}
+	if c.Admin {
+		if err = h.operations.Recover(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if c.Rotation {
 		keys := map[string][]byte{}
 		if c.PreviousRotationVersion != "" {
 			keys[c.PreviousRotationVersion] = c.Key("PREVIOUS_ROTATION_KEY")
 		}
 		h.rotation, err = subscriptions.New(subscriptions.Config{
-			DB: db, Panel: a.panel, Sessions: sessions, Live: accounts.Live, Verifier: a.panel,
+			DB: db, Panel: a.panel, Invalidate: invalidate, Sessions: sessions, Live: accounts.Live, Verifier: a.panel,
 			Key: c.Key("ROTATION_KEY"), Version: c.RotationVersion, Previous: keys,
 			OnRotated: func(ctx context.Context, tx *sql.Tx, id, event string) error {
 				if e := devices.OnLifecycle(ctx, tx, id, event); e != nil {
@@ -123,6 +138,7 @@ func (a *app) open(parent context.Context) (*privateAPI, error) {
 		if e != nil {
 			return nil, e
 		}
+		h.devices = d
 		d = a.limits.Middleware(d)
 		mux.Handle("/api/devices", d)
 		mux.Handle("/api/devices/", d)
@@ -151,7 +167,13 @@ func (h *privateAPI) sync(ctx context.Context) {
 				log.Print("protection reconciliation pending")
 			}
 		}
-		if e := h.accounts.Sync(run); e != nil {
+		if e := h.operations.Expire(run); e != nil {
+			log.Print("admin expiry pending")
+		}
+		if e := h.operations.Refresh(run, ""); e != nil {
+			log.Print("admin reconciliation pending")
+		}
+		if e := h.syncAccounts(run); e != nil {
 			log.Print("panel synchronization incomplete")
 		}
 		if h.chat != nil {
@@ -206,29 +228,4 @@ func (h *privateAPI) account(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(data)
-}
-func (a *app) admin(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	authz := r.Header.Get("Authorization")
-	matches := func(key string) bool {
-		value := a.c.Secrets[key]
-		return len(value) >= 32 && subtle.ConstantTimeCompare([]byte(authz), []byte("Bearer "+value)) == 1
-	}
-	previous := time.Now().Before(a.c.Until["ADMIN_API_TOKEN"]) && matches("PREVIOUS_ADMIN_API_TOKEN")
-	if !a.c.Admin || len(r.Header.Values("Authorization")) != 1 || (!matches("ADMIN_API_TOKEN") && !previous) {
-		w.WriteHeader(401)
-		return
-	}
-	if r.URL.Path == "/admin/metrics" && r.Method == "GET" {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(a.limits.Snapshot())
-		return
-	}
-	h := a.private.Load()
-	if h == nil {
-		w.WriteHeader(503)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	h.admin.ServeHTTP(w, r)
 }

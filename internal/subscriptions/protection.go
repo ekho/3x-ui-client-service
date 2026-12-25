@@ -85,6 +85,13 @@ func (s *Service) Protect(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if s.Invalidate != nil {
+		var hash string
+		if err = tx.QueryRowContext(ctx, "SELECT sub_id_hash FROM subscriptions WHERE account_id=$1", id).Scan(&hash); err != nil {
+			return err
+		}
+		defer s.Invalidate(hash)
+	}
 	if err = auth.Suspend(ctx, tx, id, false); err != nil {
 		return err
 	}
@@ -101,6 +108,9 @@ func (s *Service) disable(ctx context.Context, c model.Client) error {
 		return errUnavailable
 	}
 	_ = panel.SetEnabled(ctx, c, false)
+	if s.Invalidate != nil {
+		s.Invalidate(digest(c.SubID))
+	}
 	read, err := s.Panel.Get(ctx, c.Email)
 	if err != nil || read.Enabled || read.ID != c.ID || read.CreatedAt != c.CreatedAt || read.Email != c.Email || read.SubID != c.SubID || read.UUID != c.UUID {
 		return errPending

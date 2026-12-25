@@ -131,6 +131,9 @@ func (s *Service) restoreLocked(ctx context.Context, h hold) error {
 				return errUnavailable
 			}
 			_ = panel.SetEnabled(ctx, c, true)
+			if s.Invalidate != nil {
+				s.Invalidate(digest(c.SubID))
+			}
 			c, err = s.Panel.Get(ctx, h.email)
 			if err != nil {
 				return errPending
@@ -181,6 +184,9 @@ func (s *Service) restoreLocked(ctx context.Context, h hold) error {
  WHERE id=$2 AND protection_status='restoring' AND restored_at=0 AND rotation_completed_at>0`, time.Now().Unix(), h.key))
 	if err != nil {
 		return err
+	}
+	if s.Invalidate != nil {
+		defer s.Invalidate(h.link)
 	}
 	return auditCommit(ctx, tx, "protection_restored")
 }

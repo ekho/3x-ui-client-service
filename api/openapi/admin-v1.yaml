@@ -1,0 +1,1322 @@
+openapi: 3.1.1
+info:
+  title: 3x-ui-client-service · Административный API
+  version: 1.0.0
+  description: Только для доверенных интеграций. Передавайте токен через Authorization. Для повтора одной операции используйте
+    тот же UUID и те же параметры. Срок хранения ключей завершённых операций — 7 дней. Время в UTC, длительность в секундах.
+    Ссылки подписок содержат секреты.
+security:
+- bearer: []
+paths:
+  /admin/v1/accounts/block:
+    post:
+      operationId: accounts_block
+      summary: Заблокировать кабинет и VPN
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountAcknowledge'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/accounts/find:
+    post:
+      operationId: accounts_find
+      summary: Найти кабинет по email или числовому ID клиента
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputEmailClientId'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/accounts/get:
+    post:
+      operationId: accounts_get
+      summary: Получить карточку кабинета
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccount'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/accounts/sync:
+    post:
+      operationId: accounts_sync
+      summary: Синхронизировать кабинет с панелью
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccount'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/accounts/unblock:
+    post:
+      operationId: accounts_unblock
+      summary: Снять административную блокировку
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountAcknowledge'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/cache/invalidate:
+    post:
+      operationId: cache_invalidate
+      summary: Очистить кеш конкретной подписки
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccount'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/devices/block:
+    post:
+      operationId: devices_block
+      summary: Заблокировать устройство
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountDeviceAcknowledge'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/devices/list:
+    post:
+      operationId: devices_list
+      summary: Получить устройства кабинета
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountLimitCursor'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceListResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/devices/rename:
+    post:
+      operationId: devices_rename
+      summary: Изменить отображаемое имя устройства
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountDeviceName'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/devices/unblock:
+    post:
+      operationId: devices_unblock
+      summary: Разблокировать устройство
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountDeviceAcknowledge'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/devices/unlink:
+    post:
+      operationId: devices_unlink
+      summary: Освободить место устройства с возможностью повторной регистрации
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountDeviceAcknowledge'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/events/list:
+    post:
+      operationId: events_list
+      summary: Получить журнал административных действий за последние 90 дней
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputList'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventListResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/health:
+    get:
+      operationId: health
+      summary: Проверить состояние зависимостей
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/metrics:
+    get:
+      operationId: metrics
+      summary: Получить счётчики запросов
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetricsResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/operations/get:
+    post:
+      operationId: operations_get
+      summary: Проверить состояние операции
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputOperationId'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/operations/list:
+    post:
+      operationId: operations_list
+      summary: Перечислить операции
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputList'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationListResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/subscriptions/emergency:
+    post:
+      operationId: subscriptions_emergency
+      summary: Запустить экстренную замену при недоступности узла
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountAcknowledge'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/subscriptions/exclude:
+    post:
+      operationId: subscriptions_exclude
+      summary: Исключить окончательно выведенный из эксплуатации узел
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountNodeDecommissionedAcknowledge'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/subscriptions/link:
+    post:
+      operationId: subscriptions_link
+      summary: Получить действующую ссылку подписки. Не записывать результат в журналы сервиса
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccount'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LinkResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/subscriptions/protect:
+    post:
+      operationId: subscriptions_protect
+      summary: Закрыть выдачу и заменить ключи при утечке
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountAcknowledge'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/subscriptions/restore:
+    post:
+      operationId: subscriptions_restore
+      summary: Восстановить доступ после защитной блокировки
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountAcknowledge'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/subscriptions/rotate:
+    post:
+      operationId: subscriptions_rotate
+      summary: Запустить полную замену ссылки и ключей
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccountAcknowledge'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/subscriptions/status:
+    post:
+      operationId: subscriptions_status
+      summary: Проверить защиту и перевыпуск
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputAccount'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/sync/run:
+    post:
+      operationId: sync_run
+      summary: Синхронизировать все кабинеты
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Input'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '202':
+          description: Проверьте состояние через operations/get. При manualReview требуется ручная проверка.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/sync/status:
+    post:
+      operationId: sync_status
+      summary: Проверить синхронизацию с панелью
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Input'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Один UUID на изменение. Другие параметры с тем же ключом приводят к HTTP 409.
+      in: header
+  responses:
+    Error:
+      description: 400 — структура запроса, 401 — авторизация, 403 — запрет, 404 — объект или метод отсутствует, 405 — HTTP-метод,
+        409 — конфликт, 415 — формат, 422 — параметр, 5xx — сбой сервиса или зависимости.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooMany:
+      description: Превышен лимит запросов
+      headers:
+        Retry-After:
+          description: Пауза в секундах
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    account:
+      type: string
+      description: Постоянный ID кабинета
+      pattern: ^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}$
+      example: ABCD-1234-EFGH
+    email:
+      type: string
+      description: Имя клиента в 3x-ui
+      minLength: 1
+    clientId:
+      type: integer
+      description: Числовой ID клиента в 3x-ui
+      minimum: 1
+    device:
+      type: string
+      description: Непрозрачная ссылка ref из списка устройств
+      minLength: 1
+    name:
+      type: string
+      description: Новое имя устройства
+    initiator:
+      type: string
+      description: Инициатор для аудита, не даёт прав доступа
+      pattern: ^[A-Za-z0-9_.:-]{1,64}$
+    node:
+      type: string
+      description: Идентификатор узла
+      minLength: 1
+    operationId:
+      type: string
+      description: Идентификатор операции
+      minLength: 1
+    cursor:
+      type: string
+      description: Значение nextCursor предыдущей страницы
+    limit:
+      type: integer
+      description: Количество элементов на странице
+      minimum: 1
+      maximum: 200
+      default: 50
+    acknowledge:
+      type: boolean
+      description: Подтверждение опасного действия
+      const: true
+    decommissioned:
+      type: boolean
+      description: Узел окончательно выведен из эксплуатации
+      const: true
+    AccountData:
+      type: object
+      required:
+      - account
+      - clientId
+      - email
+      - status
+      - createdAt
+      - syncedAt
+      - hasPin
+      - passkeysCount
+      - sessionsCount
+      - devicesCount
+      - devicesLimit
+      - protected
+      - pending
+      - enabled
+      - blocked
+      properties:
+        account:
+          $ref: '#/components/schemas/account'
+        clientId:
+          $ref: '#/components/schemas/clientId'
+        email:
+          $ref: '#/components/schemas/email'
+        status:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        syncedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        hasPin:
+          type: boolean
+        passkeysCount:
+          type: integer
+        sessionsCount:
+          type: integer
+        devicesCount:
+          type: integer
+        devicesLimit:
+          type: integer
+        protected:
+          type: boolean
+        pending:
+          type: boolean
+        enabled:
+          type: boolean
+        blocked:
+          type: boolean
+    DeviceData:
+      type: object
+      required:
+      - ref
+      - name
+      - app
+      - os
+      - model
+      - lastSeen
+      - blocked
+      properties:
+        ref:
+          type: string
+          description: Непрозрачный идентификатор устройства. Передайте это значение в поле device.
+        name:
+          type: string
+        app:
+          type: string
+        os:
+          type: string
+        model:
+          type: string
+        lastSeen:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        blocked:
+          type: boolean
+    OperationStatus:
+      type: string
+      enum:
+      - pending
+      - running
+      - waiting
+      - completed
+      - failed
+      - manualReview
+      description: manualReview требует проверки администратором. Не повторяйте действие с другим идентификатором автоматически.
+    OperationData:
+      type: object
+      required:
+      - operationId
+      - type
+      - status
+      - startedAt
+      - updatedAt
+      - account
+      properties:
+        operationId:
+          type: string
+        type:
+          type: string
+        status:
+          $ref: '#/components/schemas/OperationStatus'
+        startedAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        account:
+          type: string
+    EventData:
+      type: object
+      required:
+      - requestId
+      - initiator
+      - account
+      - action
+      - occurredAt
+      - outcome
+      - operationId
+      properties:
+        requestId:
+          type: string
+        initiator:
+          type: string
+        account:
+          type: string
+        action:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+        outcome:
+          type: integer
+          description: HTTP-статус ответа.
+        operationId:
+          type: string
+    DeviceListData:
+      type: object
+      required:
+      - items
+      - nextCursor
+      - limit
+      - canBlock
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeviceData'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+        limit:
+          type: integer
+        canBlock:
+          type: boolean
+    OperationListData:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OperationData'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+    EventListData:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventData'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+    MutationData:
+      type: object
+      required:
+      - operationId
+      - status
+      properties:
+        operationId:
+          type: string
+          description: Ключ поиска результата в operations/get.
+        status:
+          $ref: '#/components/schemas/OperationStatus'
+    SubscriptionData:
+      type: object
+      required:
+      - rotation
+      - startedAt
+      - protection
+      properties:
+        rotation:
+          type: string
+        startedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        protection:
+          type: string
+    LinkData:
+      type: object
+      required:
+      - link
+      properties:
+        link:
+          type: string
+          format: uri
+          description: Персональная ссылка с секретным идентификатором
+    MetricsData:
+      type: object
+      required:
+      - feedErrors
+      - slowSeries
+      - requests
+      - admin
+      - gateway
+      properties:
+        feedErrors:
+          type: integer
+        slowSeries:
+          type: integer
+          description: Число серий из трёх и более медленных выдач подряд.
+        requests:
+          type: integer
+        admin:
+          type: object
+        gateway:
+          type: object
+    SyncData:
+      type: object
+      required:
+      - panel
+      - syncFailures
+      - lastSyncAt
+      properties:
+        panel:
+          type: boolean
+        syncFailures:
+          type: integer
+        lastSyncAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    HealthData:
+      type: object
+      required:
+      - database
+      - panel
+      - syncFailures
+      - lastSyncAt
+      - pendingOperations
+      - manualReviewOperations
+      properties:
+        database:
+          type: boolean
+        panel:
+          type: boolean
+          description: Успешна последняя завершённая синхронизация с панелью.
+        syncFailures:
+          type: integer
+        lastSyncAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        pendingOperations:
+          type: integer
+        manualReviewOperations:
+          type: integer
+    Error:
+      type: object
+      required:
+      - success
+      - requestId
+      - error
+      properties:
+        success:
+          type: boolean
+          const: false
+        requestId:
+          type: string
+        error:
+          type: object
+          required:
+          - code
+          - message
+          - retryable
+          properties:
+            code:
+              type: string
+              description: Машинный код, например INVALID_REQUEST, CONFIRMATION_REQUIRED, IDEMPOTENCY_CONFLICT, RATE_LIMIT_EXCEEDED.
+            message:
+              type: string
+            retryable:
+              type: boolean
+            retryAfter:
+              type: integer
+              minimum: 0
+              description: Минимальная пауза перед повтором в секундах
+    InputAccountAcknowledge:
+      type: object
+      required:
+      - account
+      - acknowledge
+      properties:
+        account:
+          $ref: '#/components/schemas/account'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+        acknowledge:
+          $ref: '#/components/schemas/acknowledge'
+      additionalProperties: false
+    MutationResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/MutationData'
+    InputEmailClientId:
+      type: object
+      properties:
+        email:
+          $ref: '#/components/schemas/email'
+        clientId:
+          $ref: '#/components/schemas/clientId'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+      oneOf:
+      - required:
+        - clientId
+      - required:
+        - email
+    AccountResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/AccountData'
+    InputAccount:
+      type: object
+      required:
+      - account
+      properties:
+        account:
+          $ref: '#/components/schemas/account'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+    InputAccountDeviceAcknowledge:
+      type: object
+      required:
+      - account
+      - device
+      - acknowledge
+      properties:
+        account:
+          $ref: '#/components/schemas/account'
+        device:
+          $ref: '#/components/schemas/device'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+        acknowledge:
+          $ref: '#/components/schemas/acknowledge'
+      additionalProperties: false
+    InputAccountLimitCursor:
+      type: object
+      required:
+      - account
+      properties:
+        account:
+          $ref: '#/components/schemas/account'
+        limit:
+          $ref: '#/components/schemas/limit'
+        cursor:
+          $ref: '#/components/schemas/cursor'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+    DeviceListResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/DeviceListData'
+    InputAccountDeviceName:
+      type: object
+      required:
+      - account
+      - device
+      - name
+      properties:
+        account:
+          $ref: '#/components/schemas/account'
+        device:
+          $ref: '#/components/schemas/device'
+        name:
+          $ref: '#/components/schemas/name'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+    InputList:
+      type: object
+      properties:
+        account:
+          $ref: '#/components/schemas/account'
+        limit:
+          $ref: '#/components/schemas/limit'
+        cursor:
+          $ref: '#/components/schemas/cursor'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+    EventListResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/EventListData'
+    HealthResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/HealthData'
+    MetricsResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/MetricsData'
+    InputOperationId:
+      type: object
+      required:
+      - operationId
+      properties:
+        operationId:
+          $ref: '#/components/schemas/operationId'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+    OperationResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/OperationData'
+    OperationListResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/OperationListData'
+    InputAccountNodeDecommissionedAcknowledge:
+      type: object
+      required:
+      - account
+      - node
+      - decommissioned
+      - acknowledge
+      properties:
+        account:
+          $ref: '#/components/schemas/account'
+        node:
+          $ref: '#/components/schemas/node'
+        decommissioned:
+          $ref: '#/components/schemas/decommissioned'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+        acknowledge:
+          $ref: '#/components/schemas/acknowledge'
+      additionalProperties: false
+    LinkResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/LinkData'
+    SubscriptionResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/SubscriptionData'
+    Input:
+      type: object
+      properties:
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+    SyncResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/SyncData'

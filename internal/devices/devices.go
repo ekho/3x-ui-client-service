@@ -102,6 +102,10 @@ func (s *service) names(ctx context.Context, id string) (map[string]string, erro
 }
 
 func (s *service) load(ctx context.Context, id string, c model.Client) (list, error) {
+	return s.registrations(ctx, id, c, false)
+}
+
+func (s *service) registrations(ctx context.Context, id string, c model.Client, admin bool) (list, error) {
 	rows, err := s.panel.Devices(ctx, c.Email)
 	if err != nil {
 		return list{}, err
@@ -118,7 +122,7 @@ func (s *service) load(ctx context.Context, id string, c model.Client) (list, er
 			return list{}, errors.New("ambiguous device identity")
 		}
 		seen[d.ID] = true
-		if d.Blocked {
+		if d.Blocked && !admin {
 			if !canBlock {
 				continue
 			}
@@ -175,11 +179,15 @@ func parse(w http.ResponseWriter, r *http.Request, action string) (command, bool
 		return cmd, false
 	}
 	name := strings.TrimSpace(*cmd.Name)
-	if utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf) }) >= 0 {
+	if !validName(name) {
 		return cmd, false
 	}
 	cmd.Name = &name
 	return cmd, true
+}
+
+func validName(name string) bool {
+	return utf8.RuneCountInString(name) <= 64 && strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf) }) < 0
 }
 
 func (s *service) apply(ctx context.Context, id string, c model.Client, action string, cmd command, current list) int {

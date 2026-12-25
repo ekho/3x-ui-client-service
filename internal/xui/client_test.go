@@ -211,3 +211,44 @@ var _ interface {
 	ReplaceKeys(context.Context, model.Client, string) error
 	VerifyLink(context.Context, string) error
 } = (*Client)(nil)
+
+func TestSetDeviceBlockedChecksRegistration(t *testing.T) {
+	var blocked bool
+	writes := 0
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "get/fixture":
+			success(w, map[string]any{"client": map[string]any{"id": 7, "email": "fixture", "createdAt": 13, "enable": true, "subId": "fixture", "uuid": "synthetic"}})
+		case "hwids/fixture":
+			success(w, []map[string]any{{"id": 3, "firstSeen": 42, "blocked": blocked, "fingerprint": "device"}})
+		case "hwids/fixture/3/block":
+			var in struct{ Blocked *bool }
+			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&in) != nil || in.Blocked == nil {
+				t.Error("wrong block request")
+				w.WriteHeader(400)
+				return
+			}
+			blocked = *in.Blocked
+			writes++
+			success(w, nil)
+		default:
+			t.Error("unexpected route")
+			w.WriteHeader(404)
+		}
+	})
+	owner := model.Client{ID: 7, Email: "fixture", CreatedAt: 13, SubID: "fixture", UUID: "synthetic"}
+	d := model.Device{ID: 3, FirstSeen: 42, Fingerprint: "other"}
+	if err := c.SetDeviceBlocked(context.Background(), owner, d, true); err != ErrConflict || writes != 0 {
+		t.Fatal("stale registration", err)
+	}
+	d.Fingerprint = "device"
+	for _, v := range []bool{true, false} {
+		if err := c.SetDeviceBlocked(context.Background(), owner, d, v); err != nil || blocked != v {
+			t.Fatal(err)
+		}
+		d.Blocked = v
+	}
+	if writes != 2 {
+		t.Fatal(writes)
+	}
+}

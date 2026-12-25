@@ -8,6 +8,46 @@ permissions:
   contents: read
 
 jobs:
+  admin-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          check-latest: true
+      - name: Validate OpenAPI and exercise the administrator request parser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/contract"
+          "$RUNNER_TEMP/contract/bin/pip" install 'openapi-spec-validator==0.7.2' 'PyYAML==6.0.3'
+          "$RUNNER_TEMP/contract/bin/python" scripts/openapi.py "$RUNNER_TEMP/admin-docs"
+      - name: Reject breaking changes to v1
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          spec=api/openapi/admin-v1.yaml
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
+            BASE=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^ 2>/dev/null || true)
+          fi
+          if [[ -z "$BASE" ]]; then exit 0; fi
+          previous=$(git ls-tree "$BASE" -- "$spec")
+          if [[ -n "$previous" ]]; then
+            git show "$BASE:$spec" > "$RUNNER_TEMP/base.yaml"
+            go run github.com/oasdiff/oasdiff@v1.11.7 breaking "$RUNNER_TEMP/base.yaml" "$spec" --fail-on ERR
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: admin-docs
+          path: ${{ runner.temp }}/admin-docs/
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true
+
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

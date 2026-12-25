@@ -13,7 +13,7 @@ import (
 )
 
 func adminFlag(mode string) int {
-	if mode == "protect" || mode == "emergency" {
+	if mode == "protect" || mode == "emergency" || mode == "admin" {
 		return 1
 	}
 	return 0

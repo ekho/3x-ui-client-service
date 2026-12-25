@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ekho/3x-ui-client-service/internal/adminlimits"
 	"github.com/ekho/3x-ui-client-service/internal/config"
 	"github.com/ekho/3x-ui-client-service/internal/gateway"
 	"github.com/ekho/3x-ui-client-service/internal/model"
@@ -21,17 +22,23 @@ import (
 	"time"
 )
 
+// Only the matching subscription may use the group verified for this request.
+type verifiedGroupKey struct{ subID string }
+
 type app struct {
-	c       config.Config
-	panel   *xui.Client
-	portal  *web.Service
-	gateway http.Handler
-	limits  *security.Limiter
-	private atomic.Pointer[privateAPI]
+	adminLimits *adminlimits.Limiter
+	feedStats   feedStats
+	c           config.Config
+	panel       *xui.Client
+	feeds       *feedCache
+	portal      *web.Service
+	gateway     http.Handler
+	limits      *security.Limiter
+	private     atomic.Pointer[privateAPI]
 }
 
 func newApp(c config.Config) (*app, error) {
-	a := &app{c: c, limits: security.New(c.Enforce)}
+	a := &app{c: c, adminLimits: adminlimits.New(c.AdminLimits), limits: security.New(c.Enforce)}
 	client := &http.Client{Transport: a.limits.PanelTransport(nil), Timeout: 10 * time.Second}
 	var err error
 	if c.PanelURL != "" {
@@ -40,11 +47,14 @@ func newApp(c config.Config) (*app, error) {
 			return nil, err
 		}
 	}
-	a.portal, err = web.New(web.Config{Subscriptions: c.Rotation, Title: c.Title, PublicURL: c.Public, RawPath: c.Raw, SupportURL: c.SupportURL, Auth: c.Cabinet, Devices: c.Devices, Passkeys: c.Passkeys, Support: c.Chat, Activation: c.Activation})
+	a.portal, err = web.New(web.Config{Subscriptions: c.Rotation && c.Activation, Title: c.Title, PublicURL: c.Public, RawPath: c.Raw, SupportURL: c.SupportURL, Auth: c.Cabinet && c.Activation, Devices: c.Devices && c.Activation, Passkeys: c.Passkeys && c.Activation, Support: c.Chat, Activation: c.Activation})
 	if err != nil {
 		return nil, err
 	}
 	if c.Upstream != "" {
+		if a.panel != nil && !c.DisableFeedCache {
+			a.feeds = &feedCache{entries: make(map[string]*feedEntry)}
+		}
 		g := gateway.Config{Upstream: c.Upstream, PublicURL: c.Public, RawPath: c.Raw, JSONPath: c.JSON, ClashPath: c.Clash, Title: c.Title, RenewURL: c.RenewURL, Message: c.Message, Client: client}
 		if c.PolicyPath != "" {
 			var policy profiles.Config
@@ -53,11 +63,10 @@ func newApp(c config.Config) (*app, error) {
 				return nil, errors.New("invalid policy or missing panel")
 			}
 			g.Transform = func(ctx context.Context, key, app string, body []byte) (gateway.Result, error) {
-				cl, e := a.panel.Resolve(ctx, key)
-				if e != nil || !cl.Enabled {
+				group, ok := ctx.Value(verifiedGroupKey{key}).(string)
+				if !ok {
 					return gateway.Result{}, errors.New("profile unavailable")
 				}
-				group := cl.Group
 				if group == "" {
 					group = "ungrouped"
 				}
@@ -71,6 +80,9 @@ func newApp(c config.Config) (*app, error) {
 		g.Confirm = a.limits.Confirm
 		g.Missing = func(r *http.Request, k string) {
 			if a.panel != nil {
+				if a.feeds != nil {
+					a.feeds.invalidate(feedDigest(k))
+				}
 				if _, e := a.panel.Resolve(r.Context(), k); errors.Is(e, xui.ErrMissing) {
 					a.limits.Missing(r, k)
 				}
@@ -90,7 +102,11 @@ func newApp(c config.Config) (*app, error) {
 				w.WriteHeader(503)
 				return
 			}
-			cl, e := a.resolvePublic(r.Context(), k)
+			resolve := a.resolveFeed
+			if html {
+				resolve = a.resolvePublic
+			}
+			cl, e := resolve(r.Context(), k)
 			if errors.Is(e, xui.ErrMissing) {
 				a.limits.Missing(r, k)
 				http.NotFound(w, r)
@@ -101,6 +117,9 @@ func newApp(c config.Config) (*app, error) {
 				return
 			}
 			if !html {
+				if g.Transform != nil {
+					r = r.WithContext(context.WithValue(r.Context(), verifiedGroupKey{k}, cl.Group))
+				}
 				h.ServeHTTP(w, r)
 				return
 			}
@@ -164,7 +183,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/__health":
 		w.WriteHeader(200)
 	case strings.HasPrefix(p, "/api/"):
-		if !a.c.Cabinet {
+		if !a.c.Cabinet || !a.c.Activation {
 			http.NotFound(w, r)
 			return
 		}
@@ -182,7 +201,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/" || p == "/support" || strings.HasPrefix(p, "/account/") || strings.HasPrefix(p, "/assets/"):
 		a.portal.ServeHTTP(w, r)
 	case a.gateway != nil:
-		a.gateway.ServeHTTP(w, r)
+		a.reportFeed(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -219,6 +238,7 @@ func (a *app) restricted(ctx context.Context, clientID int64) bool {
 	err := h.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions s
  WHERE s.client_id=$1 AND (
  EXISTS(SELECT 1 FROM protection_history p WHERE p.account_id=s.account_id AND p.restored_at=0)
+ OR EXISTS(SELECT 1 FROM accounts a WHERE a.id=s.account_id AND a.hold_reason='admin')
  OR EXISTS(SELECT 1 FROM subscription_operations o WHERE o.account_id=s.account_id AND o.status='pending')
  ))`, clientID).Scan(&blocked)
 	if err != nil {
