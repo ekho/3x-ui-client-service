@@ -20,7 +20,35 @@ It changes only multi-path probing (2 seconds between sequential probes, otherwi
 
 For names like `🇨🇭CH_fwd_fx-ru-01_vx_2|usage`, the portion before `|`
 provides country, direction, node, variant and optional sequence number.
-Named profiles use panel order and verified grants independently of tariff.
+Named profiles use verified grants independently of tariff. Countries retain
+first appearance order. The following deployment settings apply to members.
+
+```json
+{
+  "display_names": {
+    "🇳🇱NL_fwd_node-a_vx": "🇳🇱 Нидерланды 1",
+    "old-a": "🇳🇱 Нидерланды 1",
+    "🇳🇱NL_fwd_node-b_vxcf": "🇳🇱 Нидерланды 3",
+    "🇳🇱NL_exp_node-b_awg": "🇳🇱 Нидерланды 🧪 1"
+  },
+  "channel_types": ["vx", "vxcf", "hy2"],
+  "channel_nodes": ["node-a", "node-b"]
+}
+```
+
+When `display_names` is set, each label must identify one canonical name.
+Aliases with that label use the same policy throughout a rename or rollback.
+Only mapped records participate. Automatic profiles carry ⚡, manual profiles
+follow in country and numeric order, then 🧪 entries. Keep the assigned
+numbers when a route disappears. Only traffic and expiry suffixes in the
+panel format (`|📊9.31GB|⏳20D`) survive on mapped records.
+
+With labels or channel priorities configured, the balancer tries primary
+variants before numbered alternatives. Prefer the least represented transport,
+then a change of node, then transport priority, least used node, node priority
+and technical name. The default transport order is vx, vxcf, hy2. Nodes not
+in the list remain eligible. Omitting all three settings retains legacy order.
+
 For unclassified names, a public answer with both Russian and non-Russian
 addresses takes the VPN in both directions. Explicit domain and IP overrides
 retain priority over country classification. Private addresses use a separate

@@ -25,6 +25,7 @@ type Result struct {
 }
 
 type Config struct {
+	DisplayNames                                           map[string]string
 	Upstream, PublicURL                                    string
 	RawPath, JSONPath, ClashPath                           string
 	Title, Message, ReverseMessage, ReverseTitle, RenewURL string
@@ -298,6 +299,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if containsService(res.body) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
+	}
+	if result.Body == nil && len(g.cfg.DisplayNames) != 0 {
+		body, err := nativeLabels(res.body, g.cfg.DisplayNames)
+		if err != nil || len(body) > maxDocument || containsService(body) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		res.body = body
 	}
 	if g.cfg.Confirm != nil {
 		g.cfg.Confirm(r, m.key)

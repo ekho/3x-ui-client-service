@@ -1,8 +1,11 @@
 package profiles
 
 import (
+	"cmp"
 	"encoding/json"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/text/language"
@@ -17,22 +20,34 @@ type country struct {
 	title, purpose string
 }
 
-func parseName(name string) (country, string) {
+type channel struct {
+	node, kind string
+	sequence   int
+}
+
+func parseName(name string) (country, channel) {
 	m := inboundName.FindStringSubmatch(name)
 	if m == nil {
-		return country{}, ""
+		return country{}, channel{}
 	}
 	code := m[2]
 	flag := string([]rune{'🇦' + rune(code[0]-'A'), '🇦' + rune(code[1]-'A')})
 	region, err := language.ParseRegion(code)
 	if flag != m[1] || err != nil || !region.IsCountry() || region.String() != code {
-		return country{}, ""
+		return country{}, channel{}
 	}
 	label := countries.Name(region)
 	if label == "" {
-		return country{}, ""
+		return country{}, channel{}
 	}
-	return country{flag + " " + label, m[3]}, m[5]
+	sequence := 1
+	if m[6] != "" {
+		sequence, err = strconv.Atoi(m[6])
+		if err != nil {
+			return country{}, channel{}
+		}
+	}
+	return country{flag + " " + label, m[3]}, channel{m[4], m[5], sequence}
 }
 
 // A name describes the intended route, never the right to create a new outbound.
@@ -62,25 +77,88 @@ func configureProbes(docs []object, platform string) {
 	}
 }
 
-// Keep the panel's order across both countries and members. Invalid or
-// conflicting manual entries must not disable unrelated countries.
+type entry struct {
+	doc  object
+	name string
+	channel
+	key country
+}
+
+func priority(list []string, name string) int {
+	if i := slices.Index(list, name); i >= 0 {
+		return i
+	}
+	return len(list)
+}
+
+// Select one member at a time so that a new transport and a different
+// node are tried early. Sequence numbers are a separate, lower priority tier.
+func (c Config) orderChannels(ids []int, entries []entry) {
+	types := c.ChannelTypes
+	if len(types) == 0 {
+		types = []string{"vx", "vxcf", "hy2"}
+	}
+	kinds, nodes := map[string]int{}, map[string]int{}
+	last := ""
+	for i := range ids {
+		best := i
+		for j := i + 1; j < len(ids); j++ {
+			a, b := entries[ids[j]], entries[ids[best]]
+			different := 0
+			if a.node != b.node {
+				if a.node == last {
+					different = 1
+				} else if b.node == last {
+					different = -1
+				}
+			}
+			if cmp.Or(
+				cmp.Compare(a.sequence, b.sequence),
+				cmp.Compare(kinds[a.kind], kinds[b.kind]),
+				different,
+				cmp.Compare(priority(types, a.kind), priority(types, b.kind)),
+				cmp.Compare(nodes[a.node], nodes[b.node]),
+				cmp.Compare(priority(c.ChannelNodes, a.node), priority(c.ChannelNodes, b.node)),
+				cmp.Compare(a.name, b.name),
+			) < 0 {
+				best = j
+			}
+		}
+		ids[i], ids[best] = ids[best], ids[i]
+		e := entries[ids[i]]
+		kinds[e.kind]++
+		nodes[e.node]++
+		last = e.node
+	}
+}
+
 func (c Config) named(docs []object, agent, view, platform string) (Result, bool) {
-	if !hasNames(docs) {
+	mapped := len(c.DisplayNames) > 0
+	if !mapped && !hasNames(docs) {
 		return Result{}, false
 	}
-	type item struct {
-		doc        object
-		name, kind string
-		key        country
+	if mapped && c.canonical == nil {
+		var err error
+		c.canonical, err = c.displayIndex()
+		if err != nil {
+			return Result{Rejected: true}, true
+		}
 	}
-	var entries []item
+	var entries []entry
 	counts := map[string]int{}
 	seen := map[string]bool{}
 	hasForward, hasReverse := false, false
 	for _, d := range docs {
 		name, _, _ := strings.Cut(str(d["remarks"]), "|")
 		name = strings.TrimSpace(name)
-		key, kind := parseName(name)
+		if mapped {
+			name = c.canonical[c.DisplayNames[name]]
+			if name == "" {
+				continue
+			}
+			d["remarks"] = DisplayName(c.DisplayNames, str(d["remarks"]))
+		}
+		key, ch := parseName(name)
 		// Once names are active, only an unambiguous purpose can authorize
 		// the choice of routing policy. This also excludes service inbounds.
 		if key.purpose == "" || !manualDoc(d, agent) || str(proxy(d)["protocol"]) == "" || obj(proxy(d)["settings"]) == nil {
@@ -92,7 +170,7 @@ func (c Config) named(docs []object, agent, view, platform string) (Result, bool
 		}
 		seen[string(raw)] = true
 		counts[name]++
-		entries = append(entries, item{d, name, kind, key})
+		entries = append(entries, entry{d, name, ch, key})
 	}
 	buckets := map[country][]int{}
 	var order []country
@@ -109,6 +187,13 @@ func (c Config) named(docs []object, agent, view, platform string) (Result, bool
 	used := map[int]bool{}
 	for _, key := range order {
 		ids := buckets[key]
+		title := key.title
+		if mapped {
+			title += " ⚡"
+		}
+		if mapped || len(c.ChannelTypes)+len(c.ChannelNodes) > 0 {
+			c.orderChannels(ids, entries)
+		}
 		template := entries[ids[0]].doc
 		var members []object
 		for _, i := range ids {
@@ -125,7 +210,7 @@ func (c Config) named(docs []object, agent, view, platform string) (Result, bool
 		if key.purpose == "rev" {
 			probe = c.ReverseProbeURL
 		}
-		doc := build(template, members, key.title, probe, len(generated)+1)
+		doc := build(template, members, title, probe, len(generated)+1)
 		if doc == nil || !c.applyRules(doc, key.purpose, len(ids) > 1) {
 			continue
 		}
@@ -147,6 +232,9 @@ func (c Config) named(docs []object, agent, view, platform string) (Result, bool
 	}
 	if len(generated) == 0 || hasForward && hasReverse && !c.AllowMixed[agent] {
 		return Result{Rejected: true}, true
+	}
+	if mapped {
+		SortDisplay(generated, func(d object) string { return str(d["remarks"]) })
 	}
 	raw, err := json.Marshal(generated)
 	if err != nil {

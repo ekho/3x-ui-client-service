@@ -153,6 +153,10 @@ func (c Config) WithRules(add Rules) (Config, error) {
 		return Config{}, err
 	}
 	c.Rules = merged
+	c.canonical, err = c.displayIndex()
+	if err != nil {
+		return Config{}, err
+	}
 	if len(c.RussianDNS)+len(c.ForeignDNS) == 0 && c.DirectDNSURL == "" && c.ProxyDNSURL == "" && merged.empty() {
 		return c, nil
 	}

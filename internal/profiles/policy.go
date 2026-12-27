@@ -13,6 +13,11 @@ import (
 // Config is immutable after startup. Names, topology, resolvers and probes
 // belong to the deployment, not the gateway binary.
 type Config struct {
+	DisplayNames map[string]string `json:"display_names"`
+	ChannelTypes []string          `json:"channel_types"`
+	ChannelNodes []string          `json:"channel_nodes"`
+	canonical    map[string]string
+
 	Rules      Rules             `json:"rules"`
 	RussianDNS []string          `json:"russian_dns"`
 	ForeignDNS []string          `json:"foreign_dns"`

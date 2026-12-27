@@ -72,6 +72,7 @@ func newApp(c config.Config) (*app, error) {
 			if err != nil {
 				return nil, err
 			}
+			g.DisplayNames = policy.DisplayNames
 			g.Transform = func(ctx context.Context, key, app string, body []byte) (gateway.Result, error) {
 				group, ok := ctx.Value(verifiedGroupKey{key}).(string)
 				if !ok {
