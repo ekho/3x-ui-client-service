@@ -396,6 +396,98 @@ paths:
           $ref: '#/components/responses/TooMany'
         default:
           $ref: '#/components/responses/Error'
+  /admin/v1/routing/get:
+    post:
+      operationId: routing_get
+      summary: Прочитать исключения выбранной или последней версии без настроек DNS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingGet'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/routing/list:
+    post:
+      operationId: routing_list
+      summary: Получить историю версий от новых к старым. Версия 0 содержит только базовые правила
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingList'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingListResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/routing/apply:
+    post:
+      operationId: routing_apply
+      summary: Заменить все исключения после проверки версии, конфликтов и генерации профилей
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingApply'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+      description: expectedRevision должен совпадать с текущей версией. При несовпадении сервис вернёт 409 REVISION_CONFLICT,
+        при конфликте правил 422 INVALID_RULES. Повторите исходный запрос с тем же ключом, если ответ потерян.
+  /admin/v1/routing/rollback:
+    post:
+      operationId: routing_rollback
+      summary: Создать новую версию из ранее сохранённых исключений с проверкой текущей базы
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingRollback'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+      description: expectedRevision должен совпадать с текущей версией. При несовпадении сервис вернёт 409 REVISION_CONFLICT,
+        при конфликте правил 422 INVALID_RULES. Повторите исходный запрос с тем же ключом, если ответ потерян.
   /admin/v1/subscriptions/emergency:
     post:
       operationId: subscriptions_emergency
@@ -1320,3 +1412,178 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/SyncData'
+    RoutingRevision:
+      type: integer
+      format: int64
+      minimum: 0
+    RoutingExceptions:
+      type: object
+      properties:
+        forceDirect:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        forceProxy:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      additionalProperties: false
+    RoutingRules:
+      type: object
+      properties:
+        block:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        forceDirect:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        forceProxy:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        ruDomains:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        ruIps:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        foreignDomains:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        fwd:
+          $ref: '#/components/schemas/RoutingExceptions'
+        rev:
+          $ref: '#/components/schemas/RoutingExceptions'
+      additionalProperties: false
+      description: 'Домены (включая поддомены) или full: для точного совпадения. Для IP используйте IPv4 или канонический CIDR.
+        fwd и rev задают исключения по направлениям. Пустой объект удаляет все исключения. Максимальный размер всего запроса 8192
+        байта.'
+    RoutingData:
+      type: object
+      properties:
+        revision:
+          $ref: '#/components/schemas/RoutingRevision'
+        rules:
+          $ref: '#/components/schemas/RoutingRules'
+      additionalProperties: false
+      required:
+      - revision
+      - rules
+    RoutingEntry:
+      type: object
+      properties:
+        revision:
+          $ref: '#/components/schemas/RoutingRevision'
+        createdAt:
+          type: string
+          format: date-time
+        operationId:
+          type: string
+      additionalProperties: false
+      required:
+      - revision
+    RoutingListData:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoutingEntry'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+    RoutingListResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/RoutingListData'
+    RoutingResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          $ref: '#/components/schemas/RoutingData'
+    InputRoutingGet:
+      type: object
+      properties:
+        revision:
+          $ref: '#/components/schemas/RoutingRevision'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+    InputRoutingList:
+      type: object
+      properties:
+        limit:
+          $ref: '#/components/schemas/limit'
+        cursor:
+          $ref: '#/components/schemas/cursor'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+    InputRoutingApply:
+      type: object
+      properties:
+        expectedRevision:
+          $ref: '#/components/schemas/RoutingRevision'
+        rules:
+          $ref: '#/components/schemas/RoutingRules'
+        acknowledge:
+          $ref: '#/components/schemas/acknowledge'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+      required:
+      - expectedRevision
+      - rules
+      - acknowledge
+    InputRoutingRollback:
+      type: object
+      properties:
+        expectedRevision:
+          $ref: '#/components/schemas/RoutingRevision'
+        revision:
+          $ref: '#/components/schemas/RoutingRevision'
+        acknowledge:
+          $ref: '#/components/schemas/acknowledge'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+      required:
+      - expectedRevision
+      - revision
+      - acknowledge

@@ -6,11 +6,37 @@ names. Use an empty string on lookup failure and the reserved `ungrouped`
 marker only for a verified client with no group. No key or profile is cached.
 
 The result includes the rendered body, optional Happ routing link, direction
-flag and a transformation flag. When transformation fails, the gateway should
-serve the panel's original authorized response in the requested format.
+flag and a transformation flag. A rejected result is terminal (503). Only
+untransformed, non-rejected results may fall back to a native panel response.
 Never substitute a previously successful response after an upstream denial.
 
-## Configuration example
+## Named inbounds
+
+The gateway passes `happ` or `incy` with an optional `/iphone` suffix. The
+suffix requires explicit iPhone evidence in User-Agent, X-Device-OS or
+X-Device-Model with no conflicting iPad, iPod, Windows or Android evidence.
+It changes only multi-path probing (120 seconds sequentially, otherwise
+15 seconds concurrently). Device headers never establish authorization.
+
+For names like `🇨🇭CH_fwd_fx-ru-01_vx_2|usage`, the portion before `|`
+provides country, direction, node, variant and optional sequence number.
+Named profiles use panel order and verified grants independently of tariff.
+One path needs no probes. Multiple compatible VLESS/XHTTP or Hysteria paths
+use leastPing with a blocking fallback within that country and direction.
+Exact duplicates collapse. Name and template conflicts stay manual where
+safe. Experimental and unsupported paths do not participate in balancing.
+`compact` omits covered paths. `diagnostic` retains manual entries too.
+Manual fwd/rev paths also require embedded DNS and routing. Mixed directions
+are disabled per application until acceptance (`allow_mixed` map).
+
+Mark service endpoints excluded from subscriptions in 3x-ui itself.
+The renderer also drops `_svc_` records. The gateway rejects residual
+service markers on native or fallback responses, including encoded links.
+It cannot recover an omitted remark or infer service status from a port.
+
+The topology settings in the following example support pre-migration names.
+
+## Legacy configuration example
 
 All addresses and ports below are synthetic. Replace them with the operator's
 own deployment topology. Omit configuration to keep the panel's native view.

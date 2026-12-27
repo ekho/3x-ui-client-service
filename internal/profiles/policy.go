@@ -13,6 +13,12 @@ import (
 // Config is immutable after startup. Names, topology, resolvers and probes
 // belong to the deployment, not the gateway binary.
 type Config struct {
+	Rules      Rules             `json:"rules"`
+	RussianDNS []string          `json:"russian_dns"`
+	ForeignDNS []string          `json:"foreign_dns"`
+	DNSHosts   map[string]string `json:"dns_hosts"`
+	AllowMixed map[string]bool   `json:"allow_mixed"`
+
 	GroupProfiles map[string]string `json:"group_profiles"`
 	SafeSites     []string          `json:"safe_sites"`
 	DirectSites   []string          `json:"direct_sites"`
@@ -45,11 +51,11 @@ type PortPair struct {
 	Second         int    `json:"second"`
 }
 
-// Result retains the original response bytes unless transformation succeeded.
+// Rejected forbids fallback to an unfiltered native response.
 type Result struct {
-	Body                 []byte
-	Routing              string
-	Reverse, Transformed bool
+	Body                           []byte
+	Routing                        string
+	Reverse, Transformed, Rejected bool
 }
 
 type policy struct {
@@ -114,14 +120,28 @@ func (c Config) view(key, agent string) string {
 }
 
 // Render receives the normalized application and a verified group name.
-// An empty group is unverified. Only the reserved "ungrouped" marker permits
-// paired profile generation without authorizing any client routing policy.
+// An empty group is unverified. The reserved "ungrouped" marker is a verified
+// client without a tariff mapping. Named profiles only require verification.
 func (c Config) Render(key, agent, group string, body []byte) Result {
 	result := Result{Body: body}
-	agent = strings.ToLower(agent)
+	agent, platform, _ := strings.Cut(strings.ToLower(agent), "/")
+	docs, ok := decode(body)
+	if !ok && purposeMarker.Match(body) {
+		return Result{Rejected: true}
+	}
 	if key == "" || group == "" || (agent != "happ" && agent != "incy") {
+		if hasNames(docs) {
+			return Result{Rejected: true}
+		}
 		return result
 	}
+	view := c.view(key, agent)
+	if ok {
+		if out, handled := c.named(docs, agent, view, platform); handled {
+			return out
+		}
+	}
+	// Preserve pre-migration topology while the panel still emits old names.
 	name := c.GroupProfiles[group]
 	if group == "ungrouped" {
 		name = ""
@@ -131,12 +151,10 @@ func (c Config) Render(key, agent, group string, body []byte) Result {
 	if agent == "happ" && name != "" {
 		result.Routing = c.policy(name, c.DirectSites).link()
 	}
-	view := c.view(key, agent)
 	if view != "compact" && view != "diagnostic" {
 		return result
 	}
-	docs, ok := decode(body, agent == "incy")
-	if !ok {
+	if !ok || !allManual(docs, agent) {
 		return result
 	}
 	compact := view == "compact"
@@ -154,6 +172,7 @@ func (c Config) Render(key, agent, group string, body []byte) Result {
 	if !compact {
 		generated = append(generated, docs...)
 	}
+	configureProbes(generated, platform)
 	raw, err := json.Marshal(generated)
 	if err != nil {
 		return result

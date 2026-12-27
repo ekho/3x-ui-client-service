@@ -93,7 +93,10 @@ func (a *app) open(parent context.Context) (*privateAPI, error) {
 	}
 	mux := http.NewServeMux()
 	h := &privateAPI{db: db, accounts: accounts, sessions: sessions, api: auth.WithBrowser(observability.Audit(db, mux)), admin: observability.Audit(db, sessions.AdminHandler())}
-	h.operations = admin.Store{DB: db, Completed: a.adminLimits.Completed}
+	h.operations = admin.Store{DB: db, Completed: a.adminLimits.Completed, Routing: a.routing}
+	if err = h.operations.RestoreRouting(ctx); err != nil {
+		return nil, err
+	}
 	if c.Admin {
 		if err = h.operations.Recover(ctx); err != nil {
 			return nil, err

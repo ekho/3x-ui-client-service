@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ekho/3x-ui-client-service/internal/admin"
 	"github.com/ekho/3x-ui-client-service/internal/adminlimits"
 	"github.com/ekho/3x-ui-client-service/internal/config"
 	"github.com/ekho/3x-ui-client-service/internal/gateway"
@@ -26,6 +27,7 @@ import (
 type verifiedGroupKey struct{ subID string }
 
 type app struct {
+	routing     *admin.Routing
 	adminLimits *adminlimits.Limiter
 	feedStats   feedStats
 	c           config.Config
@@ -62,6 +64,14 @@ func newApp(c config.Config) (*app, error) {
 			if e != nil || json.Unmarshal(b, &policy) != nil || a.panel == nil {
 				return nil, errors.New("invalid policy or missing panel")
 			}
+			statePath := ""
+			if c.Cabinet && c.SQLitePath != "" && c.SQLitePath != ":memory:" {
+				statePath = c.SQLitePath + ".routing.json"
+			}
+			a.routing, err = admin.NewRouting(policy, statePath, a.feeds.clear)
+			if err != nil {
+				return nil, err
+			}
 			g.Transform = func(ctx context.Context, key, app string, body []byte) (gateway.Result, error) {
 				group, ok := ctx.Value(verifiedGroupKey{key}).(string)
 				if !ok {
@@ -70,7 +80,14 @@ func newApp(c config.Config) (*app, error) {
 				if group == "" {
 					group = "ungrouped"
 				}
-				p := policy.Render(key, app, group, body)
+				current := a.routing.Current()
+				if current == nil {
+					return gateway.Result{}, errors.New("profile unavailable")
+				}
+				p := current.Render(key, app, group, body)
+				if p.Rejected {
+					return gateway.Result{}, errors.New("profile unavailable")
+				}
 				if !p.Transformed {
 					p.Body = nil
 				}

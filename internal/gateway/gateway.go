@@ -167,6 +167,13 @@ func detectAgent(ua string) string {
 	}
 }
 
+// Only explicit iPhone evidence selects the slower probe schedule. iOS
+// alone can describe an iPad. These labels never establish authorization.
+func iphone(r *http.Request) bool {
+	value := strings.ToLower(r.UserAgent() + " " + r.Header.Get("X-Device-OS") + " " + r.Header.Get("X-Device-Model"))
+	return strings.Contains(value, "iphone") && !strings.Contains(value, "ipad") && !strings.Contains(value, "ipod") && !strings.Contains(value, "android") && !strings.Contains(value, "windows")
+}
+
 const maxDocument = 16 << 20
 
 type reply struct {
@@ -237,7 +244,7 @@ func safeDocument(body []byte, contentType string) bool {
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "private, no-store")
-	h.Set("Vary", "User-Agent, Accept, Sec-Fetch-Dest")
+	h.Set("Vary", "User-Agent, Accept, Sec-Fetch-Dest, X-Device-OS, X-Device-Model")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -260,7 +267,11 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var result Result
 	if transform && res.status == 200 {
 		var err error
-		result, err = g.cfg.Transform(r.Context(), m.key, app, res.body)
+		profileApp := app
+		if iphone(r) {
+			profileApp += "/iphone"
+		}
+		result, err = g.cfg.Transform(r.Context(), m.key, profileApp, res.body)
 		if err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -281,6 +292,11 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			g.cfg.Missing(r, m.key)
 		}
 		w.WriteHeader(res.status)
+		return
+	}
+	// Enforce the exclusion after every native fallback, including HEAD.
+	if containsService(res.body) {
+		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	if g.cfg.Confirm != nil {

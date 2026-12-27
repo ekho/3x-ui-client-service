@@ -25,20 +25,34 @@ func proxy(d object) object {
 	return obj(outs[0])
 }
 
-func decode(body []byte, incy bool) ([]object, bool) {
-	var docs []object
+func decode(body []byte) ([]object, bool) {
+	var rows []any
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.UseNumber() // keep large routing integers exact
-	if !json.Valid(body) || d.Decode(&docs) != nil || len(docs) == 0 {
+	if !json.Valid(body) || d.Decode(&rows) != nil || len(rows) == 0 {
 		return nil, false
 	}
-	for _, doc := range docs {
-		_, hasInbound := doc["inbounds"].([]any)
-		if (incy && !hasInbound) || doc["observatory"] != nil || doc["burstObservatory"] != nil || obj(doc["routing"])["balancers"] != nil || proxy(doc) == nil {
-			return nil, false
-		}
+	// A non-object must not hide valid named neighbours behind a decode
+	// failure and trigger a second request for the unfiltered native feed.
+	docs := make([]object, len(rows))
+	for i, row := range rows {
+		docs[i] = obj(row)
 	}
 	return docs, true
+}
+
+func allManual(docs []object, agent string) bool {
+	for _, doc := range docs {
+		if !manualDoc(doc, agent) {
+			return false
+		}
+	}
+	return true
+}
+
+func manualDoc(doc object, agent string) bool {
+	_, hasInbound := doc["inbounds"].([]any)
+	return (agent != "incy" || hasInbound) && doc["observatory"] == nil && doc["burstObservatory"] == nil && obj(doc["routing"])["balancers"] == nil && proxy(doc) != nil
 }
 
 func port(settings object) int {
@@ -58,7 +72,7 @@ func sameTemplate(a, b object) bool {
 // ambiguous routes rather than silently dropping a policy or adding a path.
 func build(template object, members []object, name, probe string, index int) object {
 	u, err := url.Parse(probe)
-	if name == "" || err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+	if name == "" || len(members) > 1 && (err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil) {
 		return nil
 	}
 	doc := maps.Clone(template)
@@ -67,7 +81,9 @@ func build(template object, members []object, name, probe string, index int) obj
 	outs := make([]any, 0, len(members)+2)
 	for i, member := range members {
 		m := maps.Clone(member)
-		m["tag"] = prefix + strconv.Itoa(i+1)
+		if len(members) > 1 {
+			m["tag"] = prefix + strconv.Itoa(i+1)
+		}
 		outs = append(outs, m)
 	}
 	expected := map[string]string{"direct": "freedom", "block": "blackhole"}
@@ -85,6 +101,10 @@ func build(template object, members []object, name, probe string, index int) obj
 	}
 	doc["outbounds"] = outs
 	routing := maps.Clone(obj(template["routing"]))
+	if len(members) == 1 {
+		doc["routing"] = routing
+		return doc
+	}
 	var rules []any
 	for _, raw := range arr(routing["rules"]) {
 		rule := maps.Clone(obj(raw))
@@ -105,7 +125,7 @@ func build(template object, members []object, name, probe string, index int) obj
 		return nil
 	}
 	routing["rules"] = rules
-	routing["balancers"] = []object{{"tag": "balancer", "selector": []string{prefix}, "strategy": object{"type": "leastPing"}, "fallbackTag": "block"}}
+	routing["balancers"] = []any{object{"tag": "balancer", "selector": []string{prefix}, "strategy": object{"type": "leastPing"}, "fallbackTag": "block"}}
 	doc["routing"] = routing
 	doc["observatory"] = object{"subjectSelector": []string{prefix}, "probeURL": probe, "probeInterval": "15s", "enableConcurrency": true}
 	return doc

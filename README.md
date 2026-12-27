@@ -99,3 +99,29 @@ Category limits start in observation mode. ADMIN_ENFORCE_LIMITS enables
 enforcement after review. ADMIN_LIMITS accepts a JSON object overriding the
 [default thresholds](internal/adminlimits/config.go). All settings use the
 CLIENT_SERVICE_ prefix. Restarting resets in-memory quotas only.
+
+### Routing revisions
+
+With POLICY_FILE configured, POST to `/admin/v1/routing/get` with `{}` to
+read the active revision and its exceptions. Use `routing/list` to page through
+history and `routing/get` with a revision number for an older entry. Revision
+zero uses the deployed base alone. Neither resolver URLs nor the base policy
+are exposed. The request size limit is 8192 bytes.
+
+`routing/apply` replaces the complete exception set. `routing/rollback` copies
+a previous revision into a new one. Both require the current
+`expectedRevision`, confirmation and an idempotency key. A stale revision
+returns 409. Both validate against the current base, check profile generation
+in both directions, commit the revision with the audit event, publish the
+policy and invalidate cached feed metadata. Reads use the read quota.
+Changes share the accounts quota. Run one active service instance per database.
+
+When the cabinet is enabled, keep the parent directory of SQLITE_PATH on a
+private, writable, persistent volume even with PostgreSQL. The service stores
+a checksummed snapshot of the last validated exceptions and revision at
+`<SQLITE_PATH>.routing.json` with mode 0600. A running gateway and a restart
+with a valid snapshot can generate profiles during a cabinet database outage.
+First startup, a missing or invalid snapshot, or an interrupted write marked by
+`.pending` requires a successful database connection before generating profiles.
+An older database cannot replace a newer snapshot. Restore a matching database
+and snapshot together. Cabinet-free deployments use the base policy directly.

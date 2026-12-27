@@ -59,6 +59,17 @@ func (c *feedCache) remove(key string) {
 	}
 }
 
+func (c *feedCache) clear() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.entries {
+		c.remove(k)
+	}
+}
+
 func (c *feedCache) invalidate(hash string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -101,7 +101,7 @@ func (q *Request) Parse(r *http.Request) Result {
 			return bad
 		}
 		var v json.RawMessage
-		if d.Decode(&v) != nil || string(v) == "null" {
+		if d.Decode(&v) != nil || string(v) == "null" || k == "rules" && !validRuleFields(v, false) {
 			return bad
 		}
 		seen[k] = true
@@ -110,6 +110,11 @@ func (q *Request) Parse(r *http.Request) Result {
 		return bad
 	}
 	invalid := Error(422, "INVALID_PARAMETERS")
+	if q.Revision != nil && *q.Revision < 0 || q.ExpectedRevision != nil && *q.ExpectedRevision < 0 ||
+		q.Route == "routing/apply" && (q.ExpectedRevision == nil || q.Rules == nil) ||
+		q.Route == "routing/rollback" && (q.ExpectedRevision == nil || q.Revision == nil) {
+		return invalid
+	}
 	if seen["initiator"] && !actor.MatchString(q.Initiator) {
 		return invalid
 	}
@@ -143,3 +148,41 @@ func (q *Request) Parse(r *http.Request) Result {
 	return Result{}
 }
 func hash(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+
+// encoding/json accepts case-insensitive keys, duplicates and nulls by default.
+// Keep nested exceptions as strict as the outer request.
+func validRuleFields(raw json.RawMessage, direction bool) bool {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return false
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		k, err := d.Token()
+		name, ok := k.(string)
+		if err != nil || !ok || seen[name] {
+			return false
+		}
+		seen[name] = true
+		switch name {
+		case "fwd", "rev":
+			var child json.RawMessage
+			if direction || d.Decode(&child) != nil || !validRuleFields(child, true) {
+				return false
+			}
+			continue
+		case "forceDirect", "forceProxy":
+		case "block", "ruDomains", "ruIps", "foreignDomains":
+			if direction {
+				return false
+			}
+		default:
+			return false
+		}
+		var items []*string
+		if d.Decode(&items) != nil || items == nil || slices.Contains(items, nil) {
+			return false
+		}
+	}
+	return true
+}

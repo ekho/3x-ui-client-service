@@ -11,7 +11,8 @@ from openapi_spec_validator import validate
 
 SOURCE = Path('api/openapi/admin-v1.yaml')
 PREFIX = '/admin/v1/'
-VALUES = dict(account='ABCD-1234-EFGH', email='example@example.invalid', clientId=1,
+VALUES = dict(revision=0, expectedRevision=1, rules={'forceDirect':['example.org']},
+              account='ABCD-1234-EFGH', email='example@example.invalid', clientId=1,
               device='a'*64, name='Телефон', node='node_demo', initiator='admin',
               limit=50, cursor='1', operationId='op_demo', acknowledge=True, decommissioned=True)
 

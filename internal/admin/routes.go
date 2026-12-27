@@ -1,19 +1,24 @@
 // Package admin defines the private, versioned administrator API.
 package admin
 
+import "github.com/ekho/3x-ui-client-service/internal/profiles"
+
 type Input struct {
-	Account        string `json:"account"`
-	Email          string `json:"email"`
-	ClientID       int64  `json:"clientId"`
-	Device         string `json:"device"`
-	Name           string `json:"name"`
-	Node           string `json:"node"`
-	Initiator      string `json:"initiator"`
-	OperationID    string `json:"operationId"`
-	Cursor         string `json:"cursor"`
-	Limit          int    `json:"limit"`
-	Acknowledge    bool   `json:"acknowledge"`
-	Decommissioned bool   `json:"decommissioned"`
+	Revision         *int64          `json:"revision,omitempty"`
+	ExpectedRevision *int64          `json:"expectedRevision,omitempty"`
+	Rules            *profiles.Rules `json:"rules,omitempty"`
+	Account          string          `json:"account"`
+	Email            string          `json:"email"`
+	ClientID         int64           `json:"clientId"`
+	Device           string          `json:"device"`
+	Name             string          `json:"name"`
+	Node             string          `json:"node"`
+	Initiator        string          `json:"initiator"`
+	OperationID      string          `json:"operationId"`
+	Cursor           string          `json:"cursor"`
+	Limit            int             `json:"limit"`
+	Acknowledge      bool            `json:"acknowledge"`
+	Decommissioned   bool            `json:"decommissioned"`
 }
 type Result struct {
 	Data       any
@@ -27,6 +32,10 @@ type Route struct {
 }
 
 var Routes = map[string]Route{
+	"routing/get":             {"revision", false, false},
+	"routing/list":            {"limit cursor", false, false},
+	"routing/apply":           {"expectedRevision rules", true, true},
+	"routing/rollback":        {"expectedRevision revision", true, true},
 	"accounts/get":            {"account", false, false},
 	"accounts/find":           {"email clientId", false, false},
 	"accounts/sync":           {"account", true, false},

@@ -12,6 +12,7 @@ import (
 // Store is owned by one running service instance. Durable reservation precedes
 // the panel call. Never repeat an ambiguous external effect after a crash.
 type Store struct {
+	Routing   *Routing
 	DB        *sql.DB
 	Completed func(string)
 }
@@ -30,11 +31,17 @@ func (s Store) Expire(ctx context.Context) error {
 }
 
 func (s Store) audit(ctx context.Context, q Request, id string, res Result) Result {
-	_, err := s.DB.ExecContext(ctx, "INSERT INTO admin_events(request_id,operation_id,occurred_at,action,account,initiator,outcome) VALUES($1,$2,$3,$4,$5,$6,$7)", q.ID, id, time.Now().UnixMilli(), q.Route, q.Account, q.Initiator, res.HTTPStatus())
-	if err != nil {
+	if err := audit(ctx, s.DB, q, id, res); err != nil {
 		return Unavailable()
 	}
 	return res
+}
+
+func audit(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, q Request, id string, res Result) error {
+	_, err := db.ExecContext(ctx, "INSERT INTO admin_events(request_id,operation_id,occurred_at,action,account,initiator,outcome) VALUES($1,$2,$3,$4,$5,$6,$7)", q.ID, id, time.Now().UnixMilli(), q.Route, q.Account, q.Initiator, res.HTTPStatus())
+	return err
 }
 
 func mutationResult(id, status string, code int, reason string, retry int) Result {
@@ -50,6 +57,11 @@ func (s Store) Do(ctx context.Context, q Request, allow func() int, exec func() 
 			return Limited(sec)
 		}
 		return s.audit(ctx, q, "", exec())
+	}
+	routing := q.Route == "routing/apply" || q.Route == "routing/rollback"
+	if routing && s.Routing != nil {
+		s.Routing.mu.Lock()
+		defer s.Routing.mu.Unlock()
 	}
 	if err := s.Refresh(ctx, q.Account); err != nil {
 		return Unavailable()
@@ -99,6 +111,9 @@ func (s Store) Do(ctx context.Context, q Request, allow func() int, exec func() 
 			return Unavailable()
 		}
 		return s.audit(ctx, q, "", Limited(sec))
+	}
+	if routing {
+		return s.changeRouting(ctx, tx, q, id)
 	}
 	if tx.Commit() != nil {
 		return Unavailable()
