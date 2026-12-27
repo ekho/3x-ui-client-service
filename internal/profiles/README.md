@@ -15,12 +15,18 @@ Never substitute a previously successful response after an upstream denial.
 The gateway passes `happ` or `incy` with an optional `/iphone` suffix. The
 suffix requires explicit iPhone evidence in User-Agent, X-Device-OS or
 X-Device-Model with no conflicting iPad, iPod, Windows or Android evidence.
-It changes only multi-path probing (120 seconds sequentially, otherwise
+It changes only multi-path probing (2 seconds between sequential probes, otherwise
 15 seconds concurrently). Device headers never establish authorization.
 
 For names like `🇨🇭CH_fwd_fx-ru-01_vx_2|usage`, the portion before `|`
 provides country, direction, node, variant and optional sequence number.
 Named profiles use panel order and verified grants independently of tariff.
+For unclassified names, a public answer with both Russian and non-Russian
+addresses takes the VPN in both directions. Explicit domain and IP overrides
+retain priority over country classification. Private addresses use a separate
+freedom outbound with finalRules that reject the entire answer if it also
+contains a public address. Verify finalRules support in each client core.
+
 One path needs no probes. Multiple compatible VLESS/XHTTP or Hysteria paths
 use leastPing with a blocking fallback within that country and direction.
 Exact duplicates collapse. Name and template conflicts stay manual where

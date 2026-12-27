@@ -32,7 +32,7 @@ func (c Config) applyRules(doc object, purpose string, balanced bool) bool {
 			hasBlock = true
 		case "proxy":
 			hasProxy = true
-		case "resolve":
+		case "resolve", "direct-local":
 			return false
 		}
 	}
@@ -40,7 +40,12 @@ func (c Config) applyRules(doc object, purpose string, balanced bool) bool {
 	if !hasDirect || !hasBlock || !balanced && !hasProxy || route == nil || balanced != (len(arr(route["balancers"])) > 0) {
 		return false
 	}
-	doc["outbounds"] = append(outs, object{"tag": "resolve", "protocol": "dns", "settings": object{"nonIPQuery": "drop"}})
+	// IPOnDemand matches any address. Check the complete answer before dialing a local target.
+	local := object{"tag": "direct-local", "protocol": "freedom", "settings": object{
+		"domainStrategy": "ForceIPv4",
+		"finalRules":     []object{{"action": "allow", "ip": []string{"geoip:private"}}, {"action": "block", "delay": "0"}},
+	}}
+	doc["outbounds"] = append(outs, local, object{"tag": "resolve", "protocol": "dns", "settings": object{"nonIPQuery": "drop"}})
 	delete(doc, "fakedns")
 	route["domainStrategy"] = "IPOnDemand"
 	doc["dns"] = dns
@@ -83,6 +88,8 @@ func (c Config) composeRules(purpose string, balanced bool) (object, []object, b
 	add(object{"network": "tcp,udp", "port": "53"}, "resolve")
 	local := []string{"domain:localhost", "domain:local", "domain:lan", "domain:home.arpa"}
 	servers := []object{{"address": "localhost", "domains": local, "skipFallback": true, "finalQuery": true}}
+	add(object{"ip": []string{"::/0"}}, "block")
+	add(object{"ip": []string{"geoip:private"}}, "direct-local")
 	add(object{"domain": local}, "direct")
 	serverGroup := func(domains []string, target string) {
 		endpoints := direct
@@ -118,8 +125,7 @@ func (c Config) composeRules(purpose string, balanced bool) (object, []object, b
 		}
 	}
 	destinations(c.SafeSites, "direct")
-	add(object{"ip": []string{"::/0"}}, "block")
-	destinations(unique(nil, []string{"geoip:private"}, c.ControlIPs), "direct")
+	destinations(c.ControlIPs, "direct")
 	destinations(r.Block, "block")
 	destinations(ex.ForceDirect, "direct")
 	destinations(ex.ForceProxy, "proxy")
@@ -127,7 +133,12 @@ func (c Config) composeRules(purpose string, balanced bool) (object, []object, b
 	destinations(r.ForceProxy, "proxy")
 	destinations(r.ForeignDomains, otherTarget)
 	destinations(unique(c.SafeSites, []string{"domain:ru", "domain:su", "domain:xn--p1ai", "geosite:category-ru"}, c.SplitSites, r.RUDomains), ruTarget)
-	destinations(unique([]string{"geoip:private"}, []string{"geoip:ru"}, c.DirectIPs, r.RUIPs), ruTarget)
+	destinations(unique([]string{"geoip:private", "geoip:ru"}, c.DirectIPs, r.RUIPs), ruTarget)
+	// In reverse mode geoip:ru already selects the VPN for a mixed answer.
+	if purpose == "fwd" {
+		add(object{"ip": []string{"geoip:!ru"}}, "proxy")
+	}
+	add(object{"ip": []string{"geoip:ru"}}, ruTarget)
 	add(object{"network": "tcp,udp"}, otherTarget)
 	serverGroup(nil, otherTarget)
 	dns := object{"tag": "split-dns", "queryStrategy": "UseIPv4", "disableFallbackIfMatch": true, "enableParallelQuery": false, "servers": servers}

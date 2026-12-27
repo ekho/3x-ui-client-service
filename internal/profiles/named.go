@@ -56,7 +56,7 @@ func configureProbes(docs []object, platform string) {
 	}
 	for _, d := range docs {
 		if o := obj(d["observatory"]); o != nil {
-			o["probeInterval"] = "120s"
+			o["probeInterval"] = "2s"
 			o["enableConcurrency"] = false
 		}
 	}

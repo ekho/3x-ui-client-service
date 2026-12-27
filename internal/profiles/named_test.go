@@ -40,14 +40,14 @@ func TestNamedCountryAndPhoneProbes(t *testing.T) {
 			if ch["remarks"] != "🇨🇭 Швейцария" || ch["observatory"] != nil || obj(ch["routing"])["balancers"] != nil || proxy(ch)["tag"] != "proxy" {
 				t.Fatal("single path")
 			}
-			if nl["remarks"] != "🇳🇱 Нидерланды" || len(arr(nl["outbounds"])) != 11 {
+			if nl["remarks"] != "🇳🇱 Нидерланды" || len(arr(nl["outbounds"])) != 12 {
 				t.Fatalf("NL paths %v", nl["remarks"])
 			}
 			bal := obj(arr(obj(nl["routing"])["balancers"])[0])
 			o := obj(nl["observatory"])
 			interval := "15s"
 			if suffix != "" {
-				interval = "120s"
+				interval = "2s"
 			}
 			if o["probeInterval"] != interval || o["enableConcurrency"] != (suffix == "") || arr(o["subjectSelector"])[0] != "bal-2-" || arr(bal["selector"])[0] != "bal-2-" || bal["fallbackTag"] != "block" || obj(bal["strategy"])["type"] != "leastPing" {
 				t.Fatal("probe or fallback")
@@ -60,7 +60,7 @@ func TestNamedCountryAndPhoneProbes(t *testing.T) {
 			}
 		}
 		legacy := parsed(t, c.Render("key", app+"/iphone", "paired", encode(t, pairs(c))), 2)
-		if obj(legacy[0]["observatory"])["probeInterval"] != "120s" {
+		if obj(legacy[0]["observatory"])["probeInterval"] != "2s" {
 			t.Fatal("legacy phone")
 		}
 	}
@@ -145,7 +145,7 @@ func TestLegacyPhoneEightPaths(t *testing.T) {
 		if len(rules) != 7 || obj(rules[1])["balancerTag"] != "balancer" || obj(rules[6])["balancerTag"] != "balancer" || len(arr(obj(rules[4])["domain"])) != 28 || len(arr(obj(rules[5])["ip"])) != 2 || len(arr(obj(out["dns"])["servers"])) != 3 {
 			t.Fatal("legacy split rules")
 		}
-		if obs := obj(out["observatory"]); obs["probeInterval"] != "120s" || obs["enableConcurrency"] != false || arr(obs["subjectSelector"])[0] != "bal-2-" {
+		if obs := obj(out["observatory"]); obs["probeInterval"] != "2s" || obs["enableConcurrency"] != false || arr(obs["subjectSelector"])[0] != "bal-2-" {
 			t.Fatal("phone probes")
 		}
 	}

@@ -121,8 +121,19 @@ func TestPerDirectionPolicy(t *testing.T) {
 			if purpose == "rev" {
 				ru, other = other, ru
 			}
-			remaining := map[string]string{"doh-direct": "direct", "doh-proxy": proxy, "split-dns": "block", "53": "resolve", "domain:localhost": "direct", "domain:safe.test": "direct", "geoip:private": "direct", "::/0": "block", "domain:denied.test": "block", "domain:priority.test": proxy, "domain:protected.test": proxy, "domain:external.test": other, "domain:ru.test": ru, "geosite:category-ru": ru, "domain:ru": ru, "domain:su": ru, "domain:xn--p1ai": ru, "geoip:ru": ru, "203.0.113.1/32": ru, "tcp,udp": other}
+			remaining := map[string]string{"doh-direct": "direct", "doh-proxy": proxy, "split-dns": "block", "53": "resolve", "domain:localhost": "direct", "domain:safe.test": "direct", "geoip:private": "direct-local", "::/0": "block", "domain:denied.test": "block", "domain:priority.test": proxy, "domain:protected.test": proxy, "domain:external.test": other, "domain:ru.test": ru, "geosite:category-ru": ru, "domain:ru": ru, "domain:su": ru, "domain:xn--p1ai": ru, "geoip:ru": ru, "203.0.113.1/32": ru, "tcp,udp": other}
+			if purpose == "fwd" {
+				remaining["geoip:!ru"] = proxy
+			}
 			for _, r := range policy.Rules {
+				if slices.Contains(r.IP, "geoip:ru") {
+					if _, pending := remaining["geoip:!ru"]; pending {
+						t.Fatal("mixed DNS answer could bypass the VPN")
+					}
+				}
+				if purpose == "rev" && slices.Contains(r.IP, "geoip:!ru") {
+					t.Fatal("reverse mode must prefer Russian IPs via VPN")
+				}
 				for _, key := range slices.Concat(r.Domain, r.IP, r.InboundTag, []string{r.Port}) {
 					if want, ok := remaining[key]; ok {
 						if r.OutboundTag+r.BalancerTag != want {
@@ -181,6 +192,31 @@ func TestDeploymentRules(t *testing.T) {
 		mutate(&bad)
 		if _, err := bad.WithRules(Rules{}); err == nil {
 			t.Fatal("malformed deployment entry was accepted")
+		}
+	}
+}
+
+func TestLocalAddressGuard(t *testing.T) {
+	for _, direction := range []string{"fwd", "rev"} {
+		for _, balanced := range []bool{false, true} {
+			doc := routedDoc(t, direction, balanced)
+			found := false
+			for _, out := range arr(doc["outbounds"]) {
+				if obj(out)["tag"] != "direct-local" {
+					continue
+				}
+				settings := obj(obj(out)["settings"])
+				firewall := settings["finalRules"].([]object)
+				if found || obj(out)["protocol"] != "freedom" || settings["domainStrategy"] != "ForceIPv4" ||
+					len(firewall) != 2 || firewall[0]["action"] != "allow" || !slices.Equal(firewall[0]["ip"].([]string), []string{"geoip:private"}) ||
+					firewall[1]["action"] != "block" || firewall[1]["ip"] != nil {
+					t.Fatal("unsafe local outbound")
+				}
+				found = true
+			}
+			if !found {
+				t.Fatal("missing local outbound")
+			}
 		}
 	}
 }
