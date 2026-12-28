@@ -110,23 +110,23 @@ func (c *Cache) Load(selectors []string) (*Bundle, []string) {
 	return &Bundle{}, []string{"GEODATA_UNAVAILABLE"}
 }
 
-var invalid = errors.New("invalid geodata bundle")
+var errInvalid = errors.New("invalid geodata bundle")
 
 func (c *Cache) read(dir string) (*Bundle, error) {
 	root, err := os.OpenRoot(filepath.Join(c.Dir, dir))
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	f, err := root.Open("manifest.json")
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
 	var m struct{ Version, GeoIP, GeoSite string }
 	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &m) != nil || len(m.GeoIP) != 64 || len(m.GeoSite) != 64 || m.Version != fmt.Sprintf("%x", sha256.Sum256([]byte(m.GeoIP+m.GeoSite))) {
-		return nil, invalid
+		return nil, errInvalid
 	}
 	if c.last != nil && m.Version == c.last.Version {
 		return c.last, nil
@@ -155,10 +155,10 @@ func (b *Bundle) readFile(root *os.Root, kind, sum string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	stat, err := f.Stat()
 	if err != nil || !stat.Mode().IsRegular() || stat.Size() == 0 || stat.Size() > 128<<20 {
-		return invalid
+		return errInvalid
 	}
 	hash := sha256.New()
 	r := bufio.NewReader(io.TeeReader(f, hash))
@@ -171,19 +171,19 @@ func (b *Bundle) readFile(root *os.Root, kind, sum string) error {
 			break
 		}
 		if err != nil || tag != 10 {
-			return invalid
+			return errInvalid
 		}
 		size, err := binary.ReadUvarint(r)
 		if err != nil || size < 3 || size > uint64(stat.Size()) {
-			return invalid
+			return errInvalid
 		}
 		head, err := r.Peek(int(min(size, 256)))
 		if err != nil || head[0] != 10 {
-			return invalid
+			return errInvalid
 		}
 		code, n := protowire.ConsumeString(head[1:])
 		if n < 1 || code == "" {
-			return invalid
+			return errInvalid
 		}
 		key := kind + ":" + strings.ToLower(code)
 		if _, ok := b.categories[key]; !ok {
@@ -194,7 +194,7 @@ func (b *Bundle) readFile(root *os.Root, kind, sum string) error {
 		}
 		selected += size
 		if b.categories[key] != nil || selected > 2<<20 {
-			return invalid
+			return errInvalid
 		}
 		if _, err = r.Discard(n + 1); err != nil {
 			return err
@@ -205,12 +205,12 @@ func (b *Bundle) readFile(root *os.Root, kind, sum string) error {
 		}
 		cat := &category{exact: map[string]bool{}, suffix: map[string]bool{}}
 		if !cat.parse(payload, kind == "geoip") {
-			return invalid
+			return errInvalid
 		}
 		b.categories[key] = cat
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != sum {
-		return invalid
+		return errInvalid
 	}
 	return nil
 }

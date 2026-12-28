@@ -84,7 +84,8 @@ func TestRoutingEntriesAndBoundedImport(t *testing.T) {
 		t.Fatal("preview was incomplete or changed live state")
 	}
 	add := `{"initiator":"bob","description":"reason","acknowledge":true,"expectedRevision":0,` + rows + `}`
-	if call("add", add, 200) != call("add", add, 200) || r.revision != 1 {
+	first := call("add", add, 200)
+	if first != call("add", add, 200) || r.revision != 1 {
 		t.Fatal("add not idempotent")
 	}
 	b, err := os.ReadFile(path)
