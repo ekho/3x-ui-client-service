@@ -7,8 +7,17 @@
 <script defer src="/assets/qrcode.js"></script><script defer src="/assets/app.js"></script>
 </head>
 <body>
-<header><a class="brand" href="/"><svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#075a50"/><path d="M7 24 16 9l4 7m-6 8 8-12 8 12H14Z" fill="none" stroke="#dcffa6" stroke-width="2.6" stroke-linejoin="round"/></svg>{{.Title}}</a>
-<nav>{{if .Auth}}<a id="openLogin" href="/">Кабинет</a>{{end}}<a id="help" href="/support">Поддержка</a></nav></header>
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <symbol id="icon-help" viewBox="0 0 24 24"><path d="M4 13v-2a8 8 0 0 1 16 0v5q0 5-7 5"/><rect x="3" y="11" width="5" height="7" rx="2"/><rect x="16" y="11" width="5" height="7" rx="2"/></symbol>
+ <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+ <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+ <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+ <symbol id="icon-qr" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h3v3h-3zm7 0v3m-7 4h3m4-1v1"/></symbol>
+ <symbol id="icon-device" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6m-3 0v-4"/></symbol>
+ <symbol id="icon-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></symbol>
+</svg>
+<header><a class="brand" href="/"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M33 8H14.25a5.75 5.75 0 0 0 0 11.5h11a6.25 6.25 0 0 1 0 12.5H7" stroke-width="6"/><circle cx="32" cy="8" r="4.5"/><circle cx="7" cy="32" r="4.5"/></svg>{{.Title}}</a>
+<nav>{{if .Auth}}<a id="openLogin" href="/">Кабинет</a>{{end}}<a class="support" id="help" href="/support"><svg aria-hidden="true"><use href="#icon-help"/></svg>Поддержка</a></nav></header>
 <main>
 <noscript>Для работы кабинета включите JavaScript.</noscript>
 <section id="support" {{if ne .Mode "support"}}hidden{{end}}>
@@ -42,19 +51,58 @@
 </section>
 {{else if eq .Mode "home"}}<section><h1>Подключение VPN</h1><p>Откройте личную ссылку подписки, чтобы начать настройку.</p></section>{{end}}
 <div id="subscription" {{if ne .Mode "subscription"}}hidden{{end}}>
-<section class="hero">
-<svg viewBox="0 0 470 230" aria-hidden="true"><circle cx="345" cy="87" r="44" fill="#ddfca7"/><path d="M0 220 205 70l70 68 142-88 53 53v127H0" fill="#348c7d"/><path d="m205 70-52 97 82-33 40 4Z" fill="#89c8a9"/><path d="m54 230 195-98 97 28L470 67v163Z" fill="#186f62"/><path d="M100 230q230-103 370-55v55Z" fill="#095047"/></svg>
-<span id="status">{{.Summary.Status}}</span>
-<h1>Моя подписка</h1><p id="expiry">{{.Summary.Expiry}}</p>
-<dl><div><dt>Трафик</dt><dd id="traffic">{{.Summary.Traffic}}</dd></div><div><dt>Устройства</dt><dd id="slots">{{.Summary.Slots}}</dd></div></dl></section>
-<section id="setup" {{if not .Summary.Active}}hidden{{end}}><h2>Подключить устройство</h2>
-<div class="line"><button class="secondary" aria-pressed="true" id="happ">Happ</button><button class="secondary" aria-pressed="false" id="incy">INCY</button>
-<select aria-label="Операционная система" id="os"><option>iOS</option><option>Android</option><option>macOS</option><option>Windows</option><option>Linux</option><option>Другая</option></select></div>
-<ol><li><a id="install" target="_blank" rel="noopener noreferrer">Установите приложение ↗</a> · <a id="more" target="_blank" rel="noopener noreferrer">Другие варианты</a></li><li>Откройте подписку в приложении и подтвердите добавление.</li><li>Выберите страну или сервер и включите VPN.</li></ol>
-<div class="line"><a id="add" class="button">Добавить подписку</a><button class="secondary" id="copy">Скопировать</button><button class="secondary" id="qr">QR-код</button></div>
-<input hidden id="manual" readonly aria-label="Ссылка на подписку"><p>Ссылка и QR-код дают доступ к VPN. Не пересылайте их.</p></section>
-<section id="inactive" {{if .Summary.Active}}hidden{{end}}>Для возобновления доступа обратитесь в поддержку.</section>
-{{if .Auth}}<button class="secondary" id="sign">Войти в кабинет</button>{{end}}</div>
+<div class="account">
+<section class="pass" aria-labelledby="subscriptionTitle">
+ <svg class="map" viewBox="0 0 400 130" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <path stroke="#728fff" d="M-20 102H168Q187 102 201 88L251 38"/>
+  <path stroke="#acc3ff" d="M-10 124H115Q135 124 149 110L184 75Q198 61 218 61H420"/>
+  <path stroke="#c6ff8c" d="M-15 80H120Q140 80 154 66L168 52Q182 38 202 38H269Q289 38 303 52L353 102Q367 116 387 116H420"/>
+  <g stroke="white"><circle cx="76" cy="80" r="7"/><circle cx="251" cy="38" r="10"/><circle cx="312" cy="61" r="9"/></g>
+ </svg>
+ <div class="pass-head"><h1 id="subscriptionTitle">Моя подписка</h1><span id="status"{{if not .Summary.Active}} class="off"{{end}}>{{.Summary.Status}}</span></div>
+ <dl><div><dt>Срок действия</dt><dd id="expiry">{{.Summary.Expiry}}</dd></div><div><dt>Трафик</dt><dd id="traffic">{{.Summary.Traffic}}</dd></div></dl>
+ <dl class="devices"><dt>Лимит устройств</dt><dd id="slots">{{.Summary.Slots}}</dd></dl>
+</section>
+<div id="transfer" hidden><div class="tools"><button id="copy"><svg><use href="#icon-copy"/></svg>Скопировать ссылку</button>
+ <button id="qr"><svg><use href="#icon-qr"/></svg>QR-код</button></div>
+ <input id="manual" readonly hidden aria-label="Ссылка на подписку">
+<p class="privacy">Ссылка и QR-код дают доступ к подписке. Не делитесь ими.</p></div>
+{{if .Auth}}<button class="action" id="sign">Войти в кабинет</button>{{end}}
+</div>
+<div class="guide">
+<section class="setup" id="setup" {{if not .Summary.Active}}hidden{{end}}>
+ <h2>Подключение</h2><div class="bar">
+ <label class="picker"><svg><use id="icon" href="#icon-device"/></svg><select id="os" aria-label="Устройство">
+ <option value="ios">iPhone / iPad</option><option value="android">Android</option><option value="mac">macOS</option><option value="win">Windows</option><option value="linux">Linux</option><option value="other">Выберите ОС</option>
+ </select></label>
+ <label class="picker"><select id="app" aria-label="Приложение">
+  <optgroup label="Рекомендуемые">
+   <option value="Happ">★ Happ</option><option value="INCY">★ INCY</option>
+  </optgroup>
+  <optgroup label="Другие приложения">
+   <option data-os="ios android mac win">V2RayTun</option>
+   <option data-os="ios mac">Shadowrocket</option>
+  </optgroup>
+ </select></label></div>
+ <div id="steps">
+ <div class="step"><span>1</span><div><h3 id="installTitle">Установите Happ</h3><p id="installHint">Уже установлено? Перейдите к шагу&nbsp;2.</p>
+ <div id="variants"></div></div>
+ <a class="action" id="install" target="_blank" rel="noopener noreferrer"><svg><use href="#icon-download"/></svg><span id="installLabel">Скачать</span></a></div>
+ <div class="step"><span>2</span><div><h3>Добавьте подписку</h3><p id="instructions"></p></div>
+ <a class="action primary" id="add"><svg><use href="#icon-plus"/></svg>Добавить подписку</a></div>
+ <div class="step last"><span>3</span><div><h3>Подключитесь</h3><p id="connect"></p></div></div>
+ </div>
+ <div id="alternatives" hidden>
+  <h3 id="formatTitle"></h3>
+  <p id="bindingHint"></p><p id="formatHint"></p>
+ </div>
+ </section>
+<section class="setup" id="inactive" {{if .Summary.Active}}hidden{{end}}><h2>Подключение недоступно</h2><p>Чтобы восстановить доступ, обратитесь в поддержку.</p></section>
+<details><summary>Что делать, если подписка не добавляется?</summary>
+<p>Откройте страницу в обычном браузере. Убедитесь, что выбрано установленное приложение. Если оно не открывается, скопируйте ссылку и добавьте её в приложении из буфера обмена.</p>
+<p>Если подключиться не удалось, обновите подписку и попробуйте другую доступную страну. Сообщите поддержке устройство и время ошибки. Не отправляйте ссылку или QR-код.</p></details>
+</div>
+</div>
 {{if .Auth}}
 <div id="private" hidden><section><h2 id="heading">Кабинет</h2><p id="stats"></p>
 <div id="rotation" role="status" aria-live="polite"></div>
@@ -71,7 +119,8 @@
 <details><summary>Активные сеансы</summary><div id="sessions"></div><button id="revoke" class="secondary">Завершить остальные сеансы</button></details>
 <button id="logout" class="secondary">Выйти из кабинета</button></section></div>{{end}}
 </main>
-<dialog id="modal"><form method="dialog"><button class="secondary">Закрыть</button></form><canvas id="canvas" aria-label="QR-код подписки"></canvas></dialog>
+<dialog id="modal" aria-labelledby="qrTitle"><h2 id="qrTitle">На другом устройстве</h2><p>Отсканируйте код в Happ или INCY. Не делитесь этим кодом.</p>
+<canvas id="canvas" aria-label="QR-код подписки"></canvas><form method="dialog"><button class="action primary">Закрыть</button></form></dialog>
 <dialog id="confirm" aria-labelledby="confirmTitle" aria-describedby="hint"><h2 id="confirmTitle">Подтверждение</h2><p id="hint"></p><form id="verify">
 <label>PIN-код<input type="password" id="check" inputmode="numeric" maxlength="6" autocomplete="current-password" required></label><p role="alert" id="problem"></p>
 <button>Подтвердить</button>{{if .Passkeys}}<button class="secondary passkey" type="button" id="confirmPass">Подтвердить через Passkey</button>{{end}}

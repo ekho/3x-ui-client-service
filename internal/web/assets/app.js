@@ -101,69 +101,122 @@ async function api(path, body) {
 }
 
 // Build links locally. The personal URL never reaches a QR service.
+const os = $("os");
 const ua = navigator.userAgent;
-$("os").value =
-  /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1)
-    ? "iOS"
-    : /Android/.test(ua)
-      ? "Android"
-      : /Mac OS/.test(ua)
-        ? "macOS"
-        : /Windows/.test(ua)
-          ? "Windows"
-          : /Linux/.test(ua)
-            ? "Linux"
-            : "Другая";
-let app = "Happ";
-function select(value) {
-  app = value;
-  const happ = value === "Happ";
-  $("happ").setAttribute("aria-pressed", String(happ));
-  $("incy").setAttribute("aria-pressed", String(!happ));
-  const os = $("os").value;
-  const install = $("install");
-  install.textContent = "Установите " + app + " ↗";
-  install.href = ["iOS", "macOS"].includes(os)
-    ? "https://apps.apple.com/app/id" + (happ ? "6504287215" : "6756943388")
-    : os === "Android"
-      ? happ
-        ? "https://github.com/Happ-proxy/happ-android/releases/latest/download/Happ.apk"
-        : "https://play.google.com/store/apps/details?id=llc.itdev.incy"
-      : happ
-        ? "https://www.happ.su/main"
-        : "https://incy.cc/";
-  if (os === "Windows" || os === "Linux") {
-    const cpu = /arm64|aarch64/i.test(ua) ? "arm64" : "x64";
-    const dir =
-      "https://github.com/" +
-      (happ ? "Happ-proxy/happ-desktop" : "INCY-DEV/incy-platforms") +
-      "/releases/latest/download/";
-    const filename =
-      os === "Windows"
-        ? happ
-          ? "setup-Happ." + cpu + ".exe"
-          : "incy-windows" + (cpu === "arm64" ? "-arm64" : "") + "-setup.exe"
-        : (happ ? "Happ.linux." : "incy-linux-") + cpu + ".deb";
-    install.href = dir + filename;
-    install.textContent = "Скачайте " + app + " (" + cpu + (os === "Linux" ? ", DEB" : "") + ") ↗";
+const platform = navigator.userAgentData?.platform || navigator.platform;
+const ios = /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(platform) && navigator.maxTouchPoints > 1);
+os.value = ios ? "ios" : /Android/.test(ua) ? "android" : /Windows/.test(ua) ? "win" :
+  /Macintosh|Mac OS X/.test(ua) ? "mac" : /Linux/.test(ua) ? "linux" : "other";
+const app = $("app");
+// Remove unavailable options from the native picker, including on mobile.
+const appGroups = Array.from(app.children);
+function updateApps() {
+  const previous = app.value;
+  app.disabled = os.value === "other";
+  if (app.disabled) {
+    app.replaceChildren(new Option("Приложение", ""));
+  } else {
+    app.replaceChildren(...appGroups.map(group => group.cloneNode(true)));
+    for (const option of app.querySelectorAll("[data-os]")) {
+      if (!option.dataset.os.split(" ").includes(os.value)) option.remove();
+    }
+    for (const group of app.querySelectorAll("optgroup")) {
+      if (!group.childElementCount) group.remove();
+    }
+    app.value = previous;
+    if (!app.value) app.value = "Happ";
   }
-  $("more").href = happ ? "https://www.happ.su/main" : "https://incy.cc/";
-  if (link) $("add").href = app.toLowerCase() + "://add/" + link;
+  render();
+}
+let arm = /aarch64|arm64/i.test(ua);
+const happ = "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/";
+const incy = "https://github.com/INCY-DEV/incy-platforms/releases/latest/download/";
+const apple = "https://apps.apple.com/";
+const play = "https://play.google.com/store/apps/details?id=";
+function downloads(client) {
+  const alt = arm ? "x64" : "arm64", cpu = arm ? "arm64" : "x64";
+  const win = arch => client === "Happ" ? happ + "setup-Happ." + arch + ".exe" :
+    incy + "incy-windows" + (arch === "arm64" ? "-arm64" : "") + "-setup.exe";
+  const linux = (arch, ext) => (client === "Happ" ? happ + "Happ.linux." : incy + "incy-linux-") + arch + "." + ext;
+  const store = client === "Happ" ? apple + "app/id6504287215" : apple + "app/id6756943388";
+  const variants = {
+    ios: [["App Store", store]],
+    mac: [["App Store", store]],
+    android: [["Google Play", play + "llc.itdev.incy"]],
+    win: [["Скачать · " + cpu, win(cpu)], ["Версия " + alt, win(alt)]],
+    linux: [["Скачать DEB · " + cpu, linux(cpu, "deb")], ["RPM · " + cpu, linux(cpu,"rpm")],
+            ["DEB · " + alt, linux(alt,"deb")], ["RPM · " + alt, linux(alt,"rpm")]],
+  };
+  if (client === "Happ") {
+    variants.ios.push(["Другие способы установки", "https://www.happ.su/main"]);
+    variants.mac.push(["Скачать DMG", happ + "Happ.macOS.universal.dmg"]);
+    variants.android = [["Скачать APK", "https://github.com/Happ-proxy/happ-android/releases/latest/download/Happ.apk"]];
+  } else {
+    variants.mac.push(["Apple Silicon", incy + "incy-macos-arm64.dmg"], ["Intel", incy + "incy-macos-intel.dmg"]);
+    variants.android.push(["Скачать APK", incy + "Incy.apk"]);
+  }
+  return variants[os.value];
+}
+function explainFormat(name) {
+  $("formatTitle").textContent = "Подключение через " + name;
+  const shadowrocket = name === "Shadowrocket";
+  $("bindingHint").textContent = "Если подписка требует идентификатор устройства (HWID), " +
+    (shadowrocket ? "включите «Отправить HWID» (Send HWID) в настройках обновления подписок Shadowrocket." :
+      "используйте V2RayTun с поддержкой HWID.");
+  $("formatHint").textContent = "В " + name + " добавьте подписку по URL, вставьте скопированную ссылку и обновите список. Выберите страну вручную.";
+}
+function render() {
+  if (!link || $("setup").hidden) return;
+  const client = app.value;
+  const recommended = client === "Happ" || client === "INCY";
+  $("icon").setAttribute("href", ["android","ios"].includes(os.value) ? "#icon-phone" : "#icon-device");
+  $("steps").hidden = !recommended;
+  $("transfer").hidden = false;
+  $("alternatives").hidden = recommended || !client;
+  if (!client) {
+    $("alternatives").hidden = false;
+    $("formatTitle").textContent = "Выберите операционную систему";
+    $("bindingHint").textContent = "";
+    $("formatHint").textContent = "Или скопируйте ссылку для ручной настройки.";
+  }
+  if (!recommended) {
+    $("install").removeAttribute("href");
+    $("add").removeAttribute("href");
+    $("variants").replaceChildren();
+    if (client) explainFormat(client);
+    return;
+  }
+  const [[label,url], ...more] = downloads(client);
+  $("installTitle").textContent = "Установите " + client;
+  $("install").href = url;
+  $("installLabel").textContent = label;
+  $("variants").replaceChildren(...more.map(([text, href]) => {
+    const link = document.createElement("a");
+    Object.assign(link, {textContent:text, href, target:"_blank", rel:"noopener noreferrer"});
+    return link;
+  }));
+  $("instructions").textContent = "Разрешите браузеру открыть " + client + " и подтвердите импорт.";
+  $("connect").textContent = client === "Happ" ? "Выберите страну выхода или доступный сервер и нажмите кнопку подключения." :
+    "Выберите сервер с нужным флагом и нажмите кнопку подключения.";
+  $("add").href = client.toLowerCase() + "://add/" + link;
 }
 function clearLink() {
   link = "";
   $("setup").hidden = true;
+  $("transfer").hidden = true;
   $("add").removeAttribute("href");
   $("manual").value = "";
   $("manual").hidden = true;
   $("modal").close();
   $("canvas").width = 0;
 }
-if (link && !$("setup").hidden) select(app);
+os.onchange = updateApps;
+app.onchange = render;
+if (link && !$("setup").hidden) updateApps();
 else clearLink();
-click("happ", () => select("Happ"));
-click("incy", () => select("INCY"));
-$("os").onchange = () => select(app);
+navigator.userAgentData?.getHighEntropyValues?.(["architecture"]).then(info => {
+  if (info.architecture) { arm = info.architecture === "arm"; render(); }
+}).catch(() => {});
 click("copy", async () => {
   if (!link) return;
   try {
@@ -189,7 +242,7 @@ click("qr", () => {
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = "white";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "#052922";
+  ctx.fillStyle = "#0c1428";
   for (let x = 0; x < n; x++)
     for (let y = 0; y < n; y++) if (qr.isDark(y, x)) ctx.fillRect((x + 4) * 8, (y + 4) * 8, 8, 8);
   $("modal").showModal();
@@ -583,10 +636,11 @@ async function loadAccount(first = true, completed = false) {
           ? "Трафик исчерпан"
           : "Активна";
   $("status").textContent = status;
+  $("status").classList.toggle("off", status !== "Активна");
   if (status === "Активна" && data.subId) {
     link = location.origin + base + "/" + data.subId;
     $("setup").hidden = false;
-    select(app);
+    updateApps();
   }
   $("inactive").hidden = !$("setup").hidden || data.protected;
   $("expiry").textContent =

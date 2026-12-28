@@ -6,7 +6,7 @@ const { chromium } = require("playwright");
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
   try {
     for (const width of [375, 1280]) {
-      const page = await browser.newPage({ viewport: { width, height: 840 } });
+      const page = await browser.newPage({ viewport: { width, height: 840 }, colorScheme: width === 375 ? "light" : "dark" });
       page.setDefaultTimeout(4000);
       const errors = [],
         reqs = [];
@@ -25,7 +25,21 @@ const { chromium } = require("playwright");
       assert(!reqs.includes("/api/account"));
       assert.equal(await page.textContent("#slots"), "2 из 3");
       assert.equal(await page.getAttribute("#add", "href"), "happ://add/" + base + "/sub/example");
-      await page.click("#incy");
+      assert(await page.isHidden("#devicePanel"));
+      assert(await page.isVisible("#transfer"));
+      await page.evaluate(() => document.fonts.ready);
+      assert(reqs.includes("/assets/manrope-cyrillic-wght-normal.woff2"));
+      assert.equal(await page.locator(".pass").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(32, 72, 214)");
+      await page.selectOption("#os", "mac");
+      assert.equal(await page.textContent("#installLabel"), "App Store");
+      assert((await page.getAttribute("#variants a", "href")).endsWith(".dmg"));
+      await page.selectOption("#app", "Shadowrocket");
+      assert(await page.isHidden("#steps"));
+      assert.equal(await page.getAttribute("#add", "href"), null);
+      await page.selectOption("#os", "android");
+      assert.equal(await page.inputValue("#app"), "Happ");
+      await page.selectOption("#app", "INCY");
+      assert.equal(await page.textContent("#installLabel"), "Google Play");
       assert.equal(await page.getAttribute("#add", "href"), "incy://add/" + base + "/sub/example");
       await page.click("#qr");
       await page.waitForSelector("#modal[open]");
@@ -69,6 +83,7 @@ const { chromium } = require("playwright");
       };
       const assertNoLink = async () => {
         assert(await page.isHidden("#setup"));
+        assert(await page.isHidden("#transfer"));
         assert(await page.isHidden("#rotate"));
         assert.equal(await page.getAttribute("#add", "href"), null);
         assert.equal(await page.inputValue("#manual"), "");

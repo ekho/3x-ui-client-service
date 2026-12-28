@@ -96,7 +96,8 @@ var accountPath = regexp.MustCompile("^/account/[0-9A-Za-z]{4}(-[0-9A-Za-z]{4}){
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
-	case "/assets/app.css", "/assets/app.js", "/assets/qrcode.js":
+	case "/assets/app.css", "/assets/app.js", "/assets/qrcode.js",
+		"/assets/manrope-latin-wght-normal.woff2", "/assets/manrope-cyrillic-wght-normal.woff2", "/assets/Manrope-LICENSE.txt":
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		http.ServeFileFS(w, r, files, strings.TrimPrefix(r.URL.Path, "/"))
 	case "/":
@@ -123,7 +124,7 @@ func (s *Service) render(w http.ResponseWriter, r *http.Request, mode string, p 
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Robots-Tag", "noindex, nofollow")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 	h.Set("Vary", "Accept, Sec-Fetch-Dest")
 	if r.Method == "HEAD" {
 		return
