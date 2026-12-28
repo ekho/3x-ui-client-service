@@ -7,7 +7,7 @@ import (
 
 // Routes and DNS are emitted together so an exception cannot change the path
 // for application traffic without changing the resolver path at the same time.
-func (c Config) applyRules(doc object, purpose string, balanced bool) bool {
+func (c Config) applyRules(doc object, agent, purpose string, balanced bool) bool {
 	dns, rules, ok := c.composeRules(purpose, balanced)
 	if !ok {
 		return false
@@ -45,9 +45,20 @@ func (c Config) applyRules(doc object, purpose string, balanced bool) bool {
 		return false
 	}
 	// IPOnDemand matches any address. Check the complete answer before dialing a local target.
+	localIPs := []string{"geoip:private"}
+	if agent == "happ" {
+		// Happ 6.7 on macOS cannot load geoip.dat when probing outbounds.
+		// Mirror its bundled private IPv4 ranges only in the final guard.
+		localIPs = []string{
+			"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+			"169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24",
+			"192.168.0.0/16", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24",
+			"203.0.113.0/24", "224.0.0.0/3",
+		}
+	}
 	local := object{"tag": "direct-local", "protocol": "freedom", "settings": object{
 		"domainStrategy": "ForceIPv4",
-		"finalRules":     []object{{"action": "allow", "ip": []string{"geoip:private"}}, {"action": "block", "delay": "0"}},
+		"finalRules":     []object{{"action": "allow", "ip": localIPs}, {"action": "block", "delay": "0"}},
 	}}
 	doc["outbounds"] = append(outs, local, object{"tag": "resolve", "protocol": "dns", "settings": object{"nonIPQuery": "drop"}})
 	delete(doc, "fakedns")

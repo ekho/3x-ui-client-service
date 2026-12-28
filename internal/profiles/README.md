@@ -73,8 +73,10 @@ decision across a change in public answers, even for mixed countries.
 Only IP-only requests use public address overrides and GeoIP. With
 `IPOnDemand`, the private-address guard runs first and a domain catch-all
 precedes ordinary address rules. A separate local freedom outbound uses
-`finalRules` to block answers mixing private and public addresses. Verify
-support in each client core. `Config.RoutePolicy` defines the common
+`finalRules` to block answers mixing private and public addresses. Happ uses the 14
+private IPv4 ranges from its bundled macOS 6.7 database in this guard
+because its latency probe cannot open geoip.dat. Recheck the ranges when
+upgrading Happ. Routing still uses geoip:private for all clients. `Config.RoutePolicy` defines the common
 priorities for Xray, Mihomo, and diagnostics. Deployment infrastructure
 and local destinations cannot be overridden by editable lists.
 

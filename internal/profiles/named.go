@@ -185,7 +185,7 @@ func (c Config) named(docs []object, agent, view, platform string) (Result, bool
 			probe = c.ReverseProbeURL
 		}
 		doc := build(template, members, title, probe, len(generated)+1)
-		if doc == nil || !c.applyRules(doc, key.purpose, len(ids) > 1) {
+		if doc == nil || !c.applyRules(doc, agent, key.purpose, len(ids) > 1) {
 			continue
 		}
 		generated = append(generated, doc)
@@ -196,7 +196,7 @@ func (c Config) named(docs []object, agent, view, platform string) (Result, bool
 	configureProbes(generated, platform)
 	for i, e := range entries {
 		if view != "compact" || !used[i] {
-			if !c.applyRules(e.doc, e.key.purpose, false) {
+			if !c.applyRules(e.doc, agent, e.key.purpose, false) {
 				continue
 			}
 			generated = append(generated, e.doc)

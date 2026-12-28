@@ -89,7 +89,7 @@ func routedDoc(t *testing.T, direction string, balanced bool) object {
 	}
 	doc := build(src, members, "country", "https://probe.test/ping", 1)
 	doc["fakedns"] = []any{}
-	if !c.applyRules(doc, direction, balanced) {
+	if !c.applyRules(doc, "xray", direction, balanced) {
 		t.Fatal("render failed")
 	}
 	return doc
@@ -284,5 +284,33 @@ func TestInventoryRoutingSizeBudget(t *testing.T) {
 	}
 	if _, err := c.WithRules(Rules{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHappPingLocalGuard(t *testing.T) {
+	c := fixture()
+	c.HappView = "diagnostic"
+	for _, purpose := range []string{"fwd", "rev"} {
+		docs := []object{namedManual("🇳🇱NL_"+purpose+"_one_vx", 1), namedManual("🇳🇱NL_"+purpose+"_two_vx", 2)}
+		for _, agent := range []string{"happ", "happ/iphone", "incy", "xray"} {
+			result := c.Render("key", agent, "paired", encode(t, docs))
+			count := 3
+			if agent == "incy" {
+				count = 1
+			}
+			profiles := parsed(t, result, count)
+			for _, doc := range profiles {
+				outs := arr(doc["outbounds"])
+				local := obj(outs[len(outs)-2])
+				rules := arr(obj(local["settings"])["finalRules"])
+				want := "geoip:private"
+				if strings.HasPrefix(agent, "happ") {
+					want = "0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.168.0.0/16 192.88.99.0/24 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/3"
+				}
+				if local["tag"] != "direct-local" || len(rules) != 2 || fmt.Sprint(obj(rules[0])["ip"]) != "["+want+"]" || obj(rules[1])["action"] != "block" || !strings.Contains(fmt.Sprint(doc["routing"]), "geoip:private") {
+					t.Fatalf("%s %s: local guard or routing changed", agent, purpose)
+				}
+			}
+		}
 	}
 }
