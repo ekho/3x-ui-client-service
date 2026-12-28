@@ -38,8 +38,9 @@ a mounted secret. Using both is an error. File contents must be readable by UID
 | PANEL_URL, XUI_API_TOKEN | Panel address including optional web prefix, excluding /panel/api, and secret token for client and device requests. Required for HTML subscription pages and policy lookups |
 | POLICY_FILE | Optional [profile mapping](internal/profiles/README.md) |
 | RENEW_URL, SUPPORT_URL | Optional HTTPS links |
-| RULES_HOST, RULES_ORIGIN | Optional public hostname and fixed upstream for rules |
-| CONVERTER_HOST, CONVERTER_ORIGIN, CONVERTER_TEMPLATE | Optional public hostname, private converter origin and converter-local template path |
+| RULES_HOST, RULES_ORIGIN, RULES_DIR | Optional rules hostname with either a fixed origin or an absolute read-only directory for ru-app-list.yaml and category-ads-all.mrs |
+| HELLO_HOST | Optional separate hostname serving only / from RULES_DIR/index.html |
+| CONVERTER_HOST, CONVERTER_TEMPLATE, CONVERTER_CERTIFICATES | Optional sing-box hostname and absolute paths to a JSON template and trusted public PEM certificates |
 | TRUSTED_PROXIES | Space-separated proxy CIDRs, empty by default. Allow only your proxy and sanitize forwarded headers |
 | DISABLE_FEED_CACHE | Set true to bypass the process-local subscription lookup cache. Default false. Up to 10,000 positive entries for 15 seconds without sliding renewal. Direct panel edits can take up to 15 seconds to affect downloads. HTML, account and administrative requests bypass this cache. Every download checks local restrictions and fetches its own feed with device headers. |
 | ENFORCE_LIMITS | Default false for observation. Counters are process local |
@@ -60,6 +61,20 @@ ADMIN_API_TOKEN and a matching PREVIOUS_*_UNTIL timestamp (RFC3339). Maximum
 overlap is 30 days, 15 minutes, one hour and 24 hours respectively. Previous PIN
 pepper can be supplied as PREVIOUS_PIN_PEPPER for migration on successful login.
 Keep previous secrets only as long as needed. Reload settings by restarting.
+
+## Built-in sing-box 1.14 profiles
+
+Keep the existing `/sb/{id}` path. Remove `CLIENT_SERVICE_CONVERTER_ORIGIN`
+and mount the template and public certificate bundle read-only before upgrading.
+Include `<all-proxy-tags>` in the selector and urltest outbound lists.
+Restart after changing files. A single internal gateway request authorizes
+the feed. No external conversion service, device impersonation or arbitrary
+source URL is used. A panel requiring HWID can still deny the request.
+
+Only compatible Hysteria2 links with a matching SHA-256 certificate fingerprint,
+valid dates and matching SNI are included. Install the new public certificate
+when rotating a node. Never supply its private key. XHTTP is excluded.
+A feed with no compatible channels returns 404.
 
 ## Operational boundaries
 

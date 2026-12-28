@@ -1,36 +1,37 @@
 // Package auxiliary provides strict virtual hosts for a rule mirror and
-// an optional private sing-box converter. Both are off by default.
+// an optional built-in sing-box renderer. Both are off by default.
 package auxiliary
 
 import (
+	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
+
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"path"
+	"os"
+
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// RulesOrigin and ConverterOrigin are fixed trusted service origins. Never
-// expose the converter itself. SubscriptionBase points to the public raw
-// route handled by next. Template is a fixed path inside the converter.
+// SubscriptionBase points to the local gateway. Template and Certificates are read-only files.
 type Config struct {
-	RulesHost, RulesOrigin                                     string
-	ConverterHost, ConverterOrigin, SubscriptionBase, Template string
-	Client                                                     *http.Client
+	RulesHost, RulesOrigin, RulesDir, HelloHost             string
+	ConverterHost, Certificates, SubscriptionBase, Template string
+	Client                                                  *http.Client
 }
 
 type service struct {
 	cfg    Config
 	client http.Client
 	next   http.Handler
+	gen    *generator
 }
 
 var (
@@ -56,21 +57,30 @@ func New(cfg Config, next http.Handler) (http.Handler, error) {
 		return nil, errors.New("missing gateway")
 	}
 	cfg.RulesHost = strings.ToLower(cfg.RulesHost)
+	cfg.HelloHost = strings.ToLower(cfg.HelloHost)
+	if cfg.HelloHost != "" && (!hostname.MatchString(cfg.HelloHost) || cfg.HelloHost == cfg.RulesHost || strings.EqualFold(cfg.HelloHost, cfg.ConverterHost) || !filepath.IsAbs(cfg.RulesDir)) {
+		return nil, errors.New("invalid landing host")
+	}
 	cfg.ConverterHost = strings.ToLower(cfg.ConverterHost)
 	cfg.RulesOrigin = strings.TrimRight(cfg.RulesOrigin, "/")
-	cfg.ConverterOrigin = strings.TrimRight(cfg.ConverterOrigin, "/")
+	var gen *generator
 	cfg.SubscriptionBase = strings.TrimRight(cfg.SubscriptionBase, "/")
-	if cfg.RulesHost != "" || cfg.RulesOrigin != "" {
-		if !hostname.MatchString(cfg.RulesHost) || !validEndpoint(cfg.RulesOrigin, false) {
+	if cfg.RulesHost != "" || cfg.RulesOrigin != "" || cfg.RulesDir != "" {
+		if !hostname.MatchString(cfg.RulesHost) || (cfg.RulesDir == "" && !validEndpoint(cfg.RulesOrigin, false)) || (cfg.RulesDir != "" && (!filepath.IsAbs(cfg.RulesDir) || cfg.RulesOrigin != "")) {
 			return nil, errors.New("invalid rule mirror configuration")
 		}
 	}
-	if cfg.ConverterHost != "" || cfg.ConverterOrigin != "" || cfg.SubscriptionBase != "" || cfg.Template != "" {
-		if !hostname.MatchString(cfg.ConverterHost) || cfg.ConverterHost == cfg.RulesHost || !validEndpoint(cfg.ConverterOrigin, false) || !validEndpoint(cfg.SubscriptionBase, true) || !templatePath.MatchString(cfg.Template) || path.Clean(cfg.Template) != cfg.Template {
+	if cfg.ConverterHost != "" || cfg.Certificates != "" || cfg.SubscriptionBase != "" || cfg.Template != "" {
+		if !hostname.MatchString(cfg.ConverterHost) || cfg.ConverterHost == cfg.RulesHost || !filepath.IsAbs(cfg.Certificates) || !validEndpoint(cfg.SubscriptionBase, true) || !templatePath.MatchString(cfg.Template) || filepath.Clean(cfg.Template) != cfg.Template {
 			return nil, errors.New("invalid conversion configuration")
 		}
+		var err error
+		gen, err = loadGenerator(cfg.Template, cfg.Certificates)
+		if err != nil {
+			return nil, err
+		}
 		sub, _ := url.Parse(cfg.SubscriptionBase)
-		if strings.EqualFold(sub.Hostname(), cfg.ConverterHost) || strings.EqualFold(sub.Hostname(), cfg.RulesHost) {
+		if strings.EqualFold(sub.Hostname(), cfg.ConverterHost) || strings.EqualFold(sub.Hostname(), cfg.RulesHost) || strings.EqualFold(sub.Hostname(), cfg.HelloHost) {
 			return nil, errors.New("subscription must use a separate gateway host")
 		}
 	}
@@ -83,7 +93,7 @@ func New(cfg Config, next http.Handler) (http.Handler, error) {
 	}
 	c.Jar = nil
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &service{cfg: cfg, client: c, next: next}, nil
+	return &service{cfg: cfg, client: c, next: next, gen: gen}, nil
 }
 
 func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +102,8 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		host = strings.TrimSuffix(name, ".")
 	}
 	rules := host != "" && host == s.cfg.RulesHost
-	if !rules && (host == "" || host != s.cfg.ConverterHost) {
+	hello := host != "" && host == s.cfg.HelloHost
+	if !hello && !rules && (host == "" || host != s.cfg.ConverterHost) {
 		s.next.ServeHTTP(w, r)
 		return
 	}
@@ -108,6 +119,14 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
 		return
 	}
+	if hello {
+		if r.URL.Path != "/" {
+			w.WriteHeader(404)
+			return
+		}
+		s.file(w, r, "index.html", "text/html; charset=utf-8")
+		return
+	}
 	if rules {
 		var mime string
 		switch r.URL.Path {
@@ -117,6 +136,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			mime = "application/octet-stream"
 		default:
 			w.WriteHeader(404)
+			return
+		}
+		if s.cfg.RulesDir != "" {
+			s.file(w, r, r.URL.Path[1:], mime)
 			return
 		}
 		s.reply(w, r, s.cfg.RulesOrigin+r.URL.Path, mime)
@@ -129,55 +152,57 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Vary", "User-Agent")
 	subscription := s.cfg.SubscriptionBase + "/" + parts[1]
-	if denied := s.denial(r, subscription); denied != 0 {
-		w.WriteHeader(denied)
-		return
-	}
-	payload, _ := json.Marshal(struct {
-		Subscription []string `json:"subscription"`
-		Template     string   `json:"template"`
-	}{[]string{subscription}, s.cfg.Template})
-	target := s.cfg.ConverterOrigin + "/convert?data=" + url.QueryEscape(base64.StdEncoding.EncodeToString(payload))
-	s.reply(w, r, target, "application/json")
-}
-
-// Confirm current eligibility through the same authoritative gateway even
-// when a third-party converter returns cached data or a template on errors.
-// Do not impersonate a registered device by forwarding a caller-supplied ID.
-func (s *service) denial(r *http.Request, subscription string) int {
+	// One gateway request authorizes and supplies exactly the data rendered.
+	// Never forward caller device IDs, cookies or authorization.
 	probe, err := http.NewRequestWithContext(r.Context(), http.MethodGet, subscription, nil)
 	if err != nil {
-		return 503
+		w.WriteHeader(503)
+		return
 	}
 	probe.RemoteAddr = r.RemoteAddr
 	probe.Header.Set("User-Agent", "subscription-converter")
-	result := &discard{header: make(http.Header)}
+	probe.Header["X-Forwarded-For"] = r.Header.Values("X-Forwarded-For")
+	result := &capture{header: make(http.Header)}
 	s.next.ServeHTTP(result, probe)
-	if result.status == 200 && result.nonempty {
-		return 0
+	if result.status != 200 || result.body.Len() == 0 {
+		switch result.status {
+		case 403, 404, 429:
+			w.WriteHeader(result.status)
+		default:
+			w.WriteHeader(503)
+		}
+		return
 	}
-	if result.status == 403 || result.status == 404 || result.status == 429 {
-		return result.status
+	body, code := s.gen.convert(result.body.Bytes())
+	if code != 200 {
+		w.WriteHeader(code)
+		return
 	}
-	return 503
+	send(w, r, body, "application/json")
 }
 
-type discard struct {
-	header   http.Header
-	status   int
-	nonempty bool
+type capture struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
 }
 
-func (d *discard) Header() http.Header { return d.header }
-func (d *discard) WriteHeader(code int) {
+func (d *capture) Header() http.Header { return d.header }
+func (d *capture) WriteHeader(code int) {
 	if d.status == 0 {
 		d.status = code
 	}
 }
-func (d *discard) Write(p []byte) (int, error) {
+func (d *capture) Write(p []byte) (int, error) {
 	d.WriteHeader(200)
-	d.nonempty = d.nonempty || len(p) > 0
-	return len(p), nil
+	if d.status != 200 {
+		return len(p), nil
+	}
+	if d.body.Len()+len(p) > 16<<20 {
+		d.status = 502
+		return 0, errors.New("oversized feed")
+	}
+	return d.body.Write(p)
 }
 
 func (s *service) fetch(ctx context.Context, target string) ([]byte, int) {
@@ -210,19 +235,30 @@ func (s *service) reply(w http.ResponseWriter, r *http.Request, target, mime str
 		w.WriteHeader(code)
 		return
 	}
-	if mime == "application/json" {
-		var doc struct {
-			Outbounds []json.RawMessage `json:"outbounds"`
-		}
-		if json.Unmarshal(body, &doc) != nil || len(doc.Outbounds) == 0 {
-			w.WriteHeader(502)
-			return
-		}
-	}
+	send(w, r, body, mime)
+}
+func send(w http.ResponseWriter, r *http.Request, body []byte, mime string) {
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(200)
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(body)
 	}
+}
+
+// Only called for literal, allowlisted names in the read-only mirror.
+func (s *service) file(w http.ResponseWriter, r *http.Request, name, mime string) {
+	f, err := os.Open(filepath.Join(s.cfg.RulesDir, name))
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 16<<20 {
+		w.WriteHeader(503)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	http.ServeContent(w, r, name, info.ModTime(), f)
 }

@@ -1,11 +1,16 @@
 package auxiliary
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +29,21 @@ func serve(h http.Handler, method, host, route string) *httptest.ResponseRecorde
 	h.ServeHTTP(w, r)
 	return w
 }
+func testFiles(t *testing.T) (string, string, string) {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	der := srv.Certificate().Raw
+	dir := t.TempDir()
+	template, bundle := filepath.Join(dir, "profile.json"), filepath.Join(dir, "trusted.pem")
+	if err := os.WriteFile(template, []byte(`{"outbounds":[{"type":"selector","tag":"default","outbounds":["auto","<all-proxy-tags>"]},{"type":"urltest","tag":"auto","outbounds":["<all-proxy-tags>"]}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return template, bundle, fmt.Sprintf("hysteria2://pass@127.0.0.1:443/?security=tls&sni=127.0.0.1&alpn=h3&obfs=salamander&obfs-password=test&pinSHA256=%x#test", sha256.Sum256(der))
+}
 func handler(t *testing.T, server, raw http.HandlerFunc) http.Handler {
 	t.Helper()
 	trusted := httptest.NewServer(server)
@@ -34,9 +54,10 @@ func handler(t *testing.T, server, raw http.HandlerFunc) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
+	template, bundle, _ := testFiles(t)
 	h, err := New(Config{RulesHost: "rules.test", RulesOrigin: trusted.URL,
-		ConverterHost: "convert.test", ConverterOrigin: trusted.URL,
-		SubscriptionBase: "https://cabinet.test/sub", Template: "/app/templates/network.json"}, g)
+		ConverterHost: "convert.test", Certificates: bundle,
+		SubscriptionBase: "https://cabinet.test/sub", Template: template}, g)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,32 +65,16 @@ func handler(t *testing.T, server, raw http.HandlerFunc) http.Handler {
 }
 
 func TestConverter(t *testing.T) {
-	const document = `{"outbounds":[{"type":"direct"}]}`
-	var probes, conversions atomic.Int32
-	h := handler(t, func(w http.ResponseWriter, r *http.Request) {
-		conversions.Add(1)
-		data, err := base64.StdEncoding.DecodeString(r.URL.Query().Get("data"))
-		var got struct {
-			Subscription []string
-			Template     string
-		}
-		if err != nil || json.Unmarshal(data, &got) != nil || len(got.Subscription) != 1 || got.Subscription[0] != "https://cabinet.test/sub/user-01" || got.Template != "/app/templates/network.json" || r.URL.Path != "/convert" || len(r.URL.Query()) != 1 {
-			t.Error("wrong target")
-		}
-		if r.Header.Get("Authorization")+r.Header.Get("Cookie")+r.Header.Get("X-Hwid") != "" || r.Host == "convert.test" {
-			t.Error("private input forwarded")
-		}
-		w.Header().Set("Set-Cookie", "private")
-		w.Header().Set("X-User", "private")
-		_, _ = io.WriteString(w, document)
-	}, func(w http.ResponseWriter, r *http.Request) {
+	_, _, link := testFiles(t)
+	var probes atomic.Int32
+	h := handler(t, func(w http.ResponseWriter, r *http.Request) { t.Error("unexpected external conversion") }, func(w http.ResponseWriter, r *http.Request) {
 		probes.Add(1)
 		if r.Header.Get("X-Hwid") != "" || r.UserAgent() == "Happ" {
 			t.Error("probe trusted device input")
 		}
 		switch r.URL.Path {
 		case "/sub/user-01":
-			_, _ = io.WriteString(w, "authorized")
+			_, _ = io.WriteString(w, base64.StdEncoding.EncodeToString([]byte("vless://a@example.test:443?type=xhttp#unsupported\n"+link)))
 		case "/sub/limited":
 			w.WriteHeader(429)
 		case "/sub/outage":
@@ -83,7 +88,7 @@ func TestConverter(t *testing.T) {
 		if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("Content-Length") == "" || w.Header().Get("Set-Cookie")+w.Header().Get("X-User") != "" {
 			t.Fatal("converter headers")
 		}
-		if method == "HEAD" && w.Body.Len() != 0 || method == "GET" && w.Body.String() != document {
+		if method == "HEAD" && w.Body.Len() != 0 || method == "GET" && (!json.Valid(w.Body.Bytes()) || !strings.Contains(w.Body.String(), "BEGIN CERTIFICATE") || strings.Contains(w.Body.String(), "unsupported")) {
 			t.Fatal("converter body")
 		}
 	}
@@ -93,7 +98,7 @@ func TestConverter(t *testing.T) {
 			t.Errorf("%s returned %d", key, w.Code)
 		}
 	}
-	if probes.Load() != 5 || conversions.Load() != 2 {
+	if probes.Load() != 5 {
 		t.Error("gate skipped, cached or bypassed")
 	}
 }
@@ -126,8 +131,6 @@ func TestRoutes(t *testing.T) {
 func TestRejectUpstreamErrors(t *testing.T) {
 	h := handler(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/convert":
-			_, _ = io.WriteString(w, `{"error":"private"}`)
 		case "/ru-app-list.yaml":
 			http.Redirect(w, r, "/private", http.StatusFound)
 		case "/category-ads-all.mrs":
@@ -148,7 +151,7 @@ func TestRejectUpstreamErrors(t *testing.T) {
 }
 func TestOptIn(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
-	for _, cfg := range []Config{{RulesHost: "rules.test"}, {RulesHost: "rules.test", RulesOrigin: "http://user:token@private"}, {ConverterHost: "convert.test"}, {ConverterHost: "same.test", ConverterOrigin: "http://internal", SubscriptionBase: "https://same.test/sub", Template: "/path/file.json"}, {ConverterHost: "convert.test", ConverterOrigin: "http://internal", SubscriptionBase: "https://public.test/sub", Template: "/path/../file.json"}} {
+	for _, cfg := range []Config{{RulesHost: "rules.test"}, {RulesHost: "rules.test", RulesOrigin: "http://user:token@private"}, {ConverterHost: "convert.test"}, {ConverterHost: "same.test", Certificates: "/tmp/bundle.pem", SubscriptionBase: "https://same.test/sub", Template: "/path/file.json"}, {ConverterHost: "convert.test", Certificates: "/tmp/bundle.pem", SubscriptionBase: "https://public.test/sub", Template: "/path/../file.json"}} {
 		if _, err := New(cfg, next); err == nil {
 			t.Error("accepted invalid configuration")
 		}
@@ -156,5 +159,42 @@ func TestOptIn(t *testing.T) {
 	h, err := New(Config{}, next)
 	if err != nil || serve(h, "GET", "convert.test", "/sb/user").Code != 204 {
 		t.Fatal("disabled route intercepted")
+	}
+}
+
+func TestNoUsableChannel(t *testing.T) {
+	template, certs, link := testFiles(t)
+	g, err := loadGenerator(template, certs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"vless://user@a.test:443?type=xhttp#node", strings.Replace(link, "pinSHA256=", "pinSHA256=00", 1), strings.Replace(link, "sni=127.0.0.1", "sni=wrong.invalid", 1), strings.Replace(link, "security=tls", "insecure=1", 1)} {
+		if b, status := g.convert([]byte(bad)); status != 404 || len(b) != 0 {
+			t.Fatal("incompatible channel accepted")
+		}
+	}
+	if b, status := g.convert([]byte(link)); status != 200 || !strings.Contains(string(b), `"outbounds":["auto","test"]`) || !strings.Contains(string(b), `"outbounds":["test"]`) {
+		t.Fatal("invalid selector or urltest")
+	}
+}
+
+func TestLocalFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"index.html", "ru-app-list.yaml", "category-ads-all.mrs"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, err := New(Config{RulesHost: "rules.test", HelloHost: "hello.test", RulesDir: dir}, http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []struct {
+		host, path string
+		code       int
+	}{{"hello.test", "/", 200}, {"rules.test", "/index.html", 404}, {"rules.test", "/ru-app-list.yaml", 200}, {"rules.test", "/category-ads-all.mrs", 200}, {"hello.test", "/ru-app-list.yaml", 404}, {"hello.test", "/admin/", 404}} {
+		if serve(h, "GET", v.host, v.path).Code != v.code {
+			t.Fatal(v)
+		}
 	}
 }

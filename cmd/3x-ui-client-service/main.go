@@ -51,7 +51,7 @@ func run(ctx context.Context, c config.Config) error {
 	server := func(addr string, h http.Handler) *http.Server {
 		return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
 	}
-	aux := auxiliary.Config{RulesHost: os.Getenv("CLIENT_SERVICE_RULES_HOST"), RulesOrigin: os.Getenv("CLIENT_SERVICE_RULES_ORIGIN"), ConverterHost: os.Getenv("CLIENT_SERVICE_CONVERTER_HOST"), ConverterOrigin: os.Getenv("CLIENT_SERVICE_CONVERTER_ORIGIN"), Template: os.Getenv("CLIENT_SERVICE_CONVERTER_TEMPLATE")}
+	aux := auxiliary.Config{RulesDir: os.Getenv("CLIENT_SERVICE_RULES_DIR"), HelloHost: os.Getenv("CLIENT_SERVICE_HELLO_HOST"), RulesHost: os.Getenv("CLIENT_SERVICE_RULES_HOST"), RulesOrigin: os.Getenv("CLIENT_SERVICE_RULES_ORIGIN"), ConverterHost: os.Getenv("CLIENT_SERVICE_CONVERTER_HOST"), Certificates: os.Getenv("CLIENT_SERVICE_CONVERTER_CERTIFICATES"), Template: os.Getenv("CLIENT_SERVICE_CONVERTER_TEMPLATE")}
 	if aux.ConverterHost != "" {
 		if a.gateway == nil {
 			return errors.New("converter requires gateway")

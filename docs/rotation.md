@@ -9,8 +9,8 @@ previous key and label until every in-flight operation using it has finished.
 Back up keys separately. Never silently replace a lost key. Run one instance.
 
 Use one authoritative master and route **all** public subscription paths
-through the gateway. Block direct public access to the panel feed and the
-converter. A disabled client can still have a valid-looking profile at the
+through the gateway. Block direct public access to the panel feed.
+The built-in sing-box renderer uses the same gateway. A disabled client can still have a valid-looking profile at the
 upstream. Master access is required for the gateway's client-state check.
 If the cabinet database is unavailable, the gateway relies on live panel
 authorization. An external re-enable during a database outage may allow
