@@ -85,12 +85,17 @@ func newApp(c config.Config) (*app, error) {
 				if current == nil {
 					return gateway.Result{}, errors.New("profile unavailable")
 				}
-				p := current.Render(key, app, group, body)
+				var p profiles.Result
+				if app == "clash" {
+					p = current.RenderClash(key, group, body)
+				} else {
+					p = current.Render(key, app, group, body)
+				}
 				if p.Rejected {
 					return gateway.Result{}, errors.New("profile unavailable")
 				}
 				if !p.Transformed {
-					p.Body = nil
+					return gateway.Result{}, gateway.ErrNoChannels
 				}
 				return gateway.Result{Body: p.Body, Routing: p.Routing, Reverse: p.Reverse}, nil
 			}

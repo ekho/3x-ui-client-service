@@ -6,13 +6,30 @@ names. Use an empty string on lookup failure and the reserved `ungrouped`
 marker only for a verified client with no group. No key or profile is cached.
 
 The result includes the rendered body, optional Happ routing link, direction
-flag and a transformation flag. A rejected result is terminal (503). Only
-untransformed, non-rejected results may fall back to a native panel response.
+flag and a transformation flag. A rejected result is terminal (503). The gateway returns 404 for an empty compatible selection. It never falls back to native output after selecting a renderer.
 Never substitute a previously successful response after an upstream denial.
+
+## Mixed Mihomo profiles
+
+Use a client with Rematch and persistent selection. After selecting a new country,
+**restart the entire Mihomo core before browsing**. In 1.19.36 changing the
+selector or flushing DNS alone leaves previous DoH connections open. A UI
+toggle is sufficient only if it actually restarts the core. Port 53 interception
+applies inside TUN when enabled by the client. Traffic outside the client is
+outside this policy. For mixed public and private answers Mihomo can inspect
+only a selected address, so it may allow the connection.
+
+The admin API returns HTTP 422 with `CLASH_DNS_CONFLICT` and `error.domain`
+when active directions require incompatible resolver groups. Change the
+directional pair together in a single preview and apply. `PROFILE_TOO_LARGE`
+means that estimated routing and DNS across the configured manual and
+automatic profiles exceed 14 MiB. The remaining 2 MiB of the 16 MiB response
+limit are reserved for connection parameters. Neither rejection changes the
+active revision. Recheck after topology changes.
 
 ## Named inbounds
 
-The gateway passes `happ` or `incy` with an optional `/iphone` suffix. The
+The gateway passes `xray`, or `happ` and `incy` with an optional `/iphone` suffix. The
 suffix requires explicit iPhone evidence in User-Agent, X-Device-OS or
 X-Device-Model with no conflicting iPad, iPod, Windows or Android evidence.
 It changes only multi-path probing (2 seconds between sequential probes, otherwise
@@ -39,7 +56,8 @@ first appearance order. The following deployment settings apply to members.
 When `display_names` is set, each label must identify one canonical name.
 Aliases with that label use the same policy throughout a rename or rollback.
 Only mapped records participate. Automatic profiles carry ⚡, manual profiles
-follow in country and numeric order, then 🧪 entries. Keep the assigned
+follow in country and numeric order. Experimental entries without an explicit
+direction are omitted. Keep the assigned
 numbers when a route disappears. Only traffic and expiry suffixes in the
 panel format (`|📊9.31GB|⏳20D`) survive on mapped records.
 
@@ -49,17 +67,23 @@ then a change of node, then transport priority, least used node, node priority
 and technical name. The default transport order is vx, vxcf, hy2. Nodes not
 in the list remain eligible. Omitting all three settings retains legacy order.
 
-For unclassified names, a public answer with both Russian and non-Russian
-addresses takes the VPN in both directions. Explicit domain and IP overrides
-retain priority over country classification. Private addresses use a separate
-freedom outbound with finalRules that reject the entire answer if it also
-contains a public address. Verify finalRules support in each client core.
+For unclassified names, the default is VPN on forward profiles and direct
+on reverse profiles. Use foreign DNS on that same route. A name keeps its
+decision across a change in public answers, even for mixed countries.
+Only IP-only requests use public address overrides and GeoIP. With
+`IPOnDemand`, the private-address guard runs first and a domain catch-all
+precedes ordinary address rules. A separate local freedom outbound uses
+`finalRules` to block answers mixing private and public addresses. Verify
+support in each client core. `Config.RoutePolicy` defines the common
+priorities for Xray, Mihomo, and diagnostics. Deployment infrastructure
+and local destinations cannot be overridden by editable lists.
 
 One path needs no probes. Multiple compatible VLESS/XHTTP or Hysteria paths
 use leastPing with a blocking fallback within that country and direction.
 Exact duplicates collapse. Name and template conflicts stay manual where
-safe. Experimental and unsupported paths do not participate in balancing.
+safe. Unclassified, experimental and service entries are excluded.
 `compact` omits covered paths. `diagnostic` retains manual entries too.
+Ordinary Xray JSON uses diagnostic mode and requires named profiles.
 Manual fwd/rev paths also require embedded DNS and routing. Mixed directions
 are disabled per application until acceptance (`allow_mixed` map).
 

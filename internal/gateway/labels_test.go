@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	"encoding/base64"
 	"fmt"
 	"net/http"
@@ -35,11 +34,7 @@ func TestNativeLabels(t *testing.T) {
 		{"/json/test", "client", `{"remarks":"legacy","password":"legacy"}`, `{"password":"legacy","remarks":"` + last + `"}`},
 		{"/sub/test?format=sing-box", "client", `{"outbounds":[{"type":"selector","tag":"auto","outbounds":["legacy","direct"],"default":"legacy"},{"type":"vless","tag":"legacy","server":"legacy"}],"route":{"final":"legacy","rules":[{"outbound":"legacy"}]}}`, `{"outbounds":[{"default":"` + last + `","outbounds":["` + last + `","direct"],"tag":"auto","type":"selector"},{"server":"legacy","tag":"` + last + `","type":"vless"}],"route":{"final":"` + last + `","rules":[{"outbound":"` + last + `"}]}}`},
 	} {
-		h := testGateway(t, Config{DisplayNames: display, Transform: func(context.Context, string, string, []byte) (Result, error) { return Result{}, nil }}, func(w http.ResponseWriter, r *http.Request) {
-			if sample.ua == "Happ" && r.URL.Path == "/json/test" {
-				fmt.Fprint(w, "[]")
-				return
-			}
+		h := testGateway(t, Config{DisplayNames: display}, func(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, sample.in)
 		})
 		for _, method := range []string{"GET", "HEAD"} {

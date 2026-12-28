@@ -4,6 +4,18 @@ package admin
 import "github.com/ekho/3x-ui-client-service/internal/profiles"
 
 type Input struct {
+	Target           string          `json:"target,omitempty"`
+	Targets          []string        `json:"targets,omitempty"`
+	List             string          `json:"list,omitempty"`
+	Entries          []RuleInput     `json:"entries,omitempty"`
+	Previous         string          `json:"previous,omitempty"`
+	Search           string          `json:"search,omitempty"`
+	Format           string          `json:"format,omitempty"`
+	Mode             string          `json:"mode,omitempty"`
+	Content          string          `json:"content,omitempty"`
+	Operation        string          `json:"operation,omitempty"`
+	FromRevision     *int64          `json:"fromRevision,omitempty"`
+	Description      string          `json:"description,omitempty"`
 	Revision         *int64          `json:"revision,omitempty"`
 	ExpectedRevision *int64          `json:"expectedRevision,omitempty"`
 	Rules            *profiles.Rules `json:"rules,omitempty"`
@@ -21,6 +33,7 @@ type Input struct {
 	Decommissioned   bool            `json:"decommissioned"`
 }
 type Result struct {
+	Domain     string
 	Data       any
 	Code       string
 	Status     int
@@ -34,8 +47,17 @@ type Route struct {
 var Routes = map[string]Route{
 	"routing/get":             {"revision", false, false},
 	"routing/list":            {"limit cursor", false, false},
-	"routing/apply":           {"expectedRevision rules", true, true},
-	"routing/rollback":        {"expectedRevision revision", true, true},
+	"routing/apply":           {"expectedRevision rules description", true, true},
+	"routing/rollback":        {"expectedRevision revision list description", true, true},
+	"routing/add":             {"expectedRevision entries description", true, true},
+	"routing/remove":          {"expectedRevision entries description", true, true},
+	"routing/update":          {"expectedRevision previous entries description", true, true},
+	"routing/import":          {"expectedRevision format mode list entries content description", true, true},
+	"routing/export":          {"revision list format", false, false},
+	"routing/entries":         {"revision list search limit cursor", false, false},
+	"routing/diff":            {"fromRevision revision", false, false},
+	"routing/preview":         {"expectedRevision operation revision list rules previous entries format mode content description", false, false},
+	"routing/check":           {"target targets", false, false},
 	"accounts/get":            {"account", false, false},
 	"accounts/find":           {"email clientId", false, false},
 	"accounts/sync":           {"account", true, false},

@@ -85,12 +85,12 @@ func encoded(s string) string { return "base64:" + base64.StdEncoding.EncodeToSt
 func (g *gateway) metadata(h, src http.Header, m route, app string, result Result) {
 	kind, ext := "text/plain; charset=utf-8", "txt"
 	switch {
+	case m.format == "clash" || m.format == "yaml" || (m.base == g.cfg.ClashPath && m.format == ""):
+		ext = "yaml"
 	case result.Body != nil || m.format == "json" || m.format == "sing-box" || m.format == "singbox" ||
 		strings.EqualFold(strings.TrimSpace(strings.SplitN(src.Get("Content-Type"), ";", 2)[0]), "application/json") ||
 		(m.format == "" && m.base == g.cfg.JSONPath):
 		kind, ext = "application/json; charset=utf-8", "json"
-	case m.format == "clash" || m.format == "yaml" || (m.base == g.cfg.ClashPath && m.format == ""):
-		ext = "yaml"
 	}
 	h.Set("Content-Type", kind)
 	h.Set("Content-Disposition", `attachment; filename="subscription.`+ext+`"`)
@@ -145,6 +145,7 @@ func (g *gateway) metadata(h, src http.Header, m route, app string, result Resul
 		h.Set("Notification-Subs-Expire", flag)
 		return
 	}
+	h.Set("Routing-Geo-Update-Interval", "168")
 	if message != "" {
 		h.Set("Profile-Description", encoded(message))
 	}

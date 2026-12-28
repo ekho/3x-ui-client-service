@@ -18,11 +18,15 @@ type Config struct {
 	ChannelNodes []string          `json:"channel_nodes"`
 	canonical    map[string]string
 
-	Rules      Rules             `json:"rules"`
-	RussianDNS []string          `json:"russian_dns"`
-	ForeignDNS []string          `json:"foreign_dns"`
-	DNSHosts   map[string]string `json:"dns_hosts"`
-	AllowMixed map[string]bool   `json:"allow_mixed"`
+	Rules          Rules             `json:"rules"`
+	RussianDNS     []string          `json:"russian_dns"`
+	ForeignDNS     []string          `json:"foreign_dns"`
+	DNSHosts       map[string]string `json:"dns_hosts"`
+	AllowMixed     map[string]bool   `json:"allow_mixed"`
+	FakeIPFilter   []string          `json:"fake_ip_filter"`
+	GeositeURL     string            `json:"geosite_url"`
+	GeoIPURL       string            `json:"geoip_url"`
+	GeoUpdateHours int               `json:"geo_update_hours"`
 
 	GroupProfiles map[string]string `json:"group_profiles"`
 	SafeSites     []string          `json:"safe_sites"`
@@ -114,6 +118,9 @@ func (p policy) link() string {
 func (c Config) view(key, agent string) string {
 	h := sha256.Sum256([]byte(key))
 	digest := hex.EncodeToString(h[:])
+	if agent == "xray" {
+		return "diagnostic"
+	}
 	v, overrides := c.HappView, c.HappViews
 	if agent == "incy" {
 		v, overrides = c.IncyView, c.IncyViews
@@ -134,8 +141,8 @@ func (c Config) Render(key, agent, group string, body []byte) Result {
 	if !ok && purposeMarker.Match(body) {
 		return Result{Rejected: true}
 	}
-	if key == "" || group == "" || (agent != "happ" && agent != "incy") {
-		if hasNames(docs) {
+	if key == "" || group == "" || (agent != "happ" && agent != "incy" && agent != "xray") {
+		if agent == "xray" || hasNames(docs) || len(c.DisplayNames) > 0 {
 			return Result{Rejected: true}
 		}
 		return result
@@ -145,6 +152,9 @@ func (c Config) Render(key, agent, group string, body []byte) Result {
 		if out, handled := c.named(docs, agent, view, platform); handled {
 			return out
 		}
+	}
+	if agent == "xray" || len(c.DisplayNames) > 0 || len(c.ChannelNodes) > 0 {
+		return Result{Rejected: true}
 	}
 	// Preserve pre-migration topology while the panel still emits old names.
 	name := c.GroupProfiles[group]

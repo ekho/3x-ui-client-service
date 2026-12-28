@@ -101,7 +101,7 @@ func TestNamedConflictsAndExceptions(t *testing.T) {
 		namedManual("🇫🇷FR_svc_node_vx", 9),
 	}
 	docs[3]["dns"] = object{"servers": []string{"test"}}
-	out := parsed(t, c.Render("key", "happ", "paired", encode(t, docs)), 7)
+	out := parsed(t, c.Render("key", "happ", "paired", encode(t, docs)), 6)
 	if out[0]["remarks"] != "🇳🇱 Нидерланды" {
 		t.Fatal("unrelated country")
 	}
@@ -181,6 +181,36 @@ func TestNamedBrokenRowsNeverFallBack(t *testing.T) {
 	for _, bad := range [][]byte{good[1 : len(good)-1], good[:len(good)-1]} {
 		if r := c.Render("key", "happ", "paired", bad); !r.Rejected || r.Body != nil {
 			t.Fatal("native fallback")
+		}
+	}
+}
+
+func TestXrayMixedProfilesDoNotInheritPanelPolicy(t *testing.T) {
+	c := fixture()
+	c.AllowMixed = map[string]bool{"xray": true}
+	docs := []object{namedManual("🇳🇱NL_fwd_z_vx", 1), namedManual("🇷🇺RU_rev_a_vxcf", 2), namedManual("🇳🇱NL_exp_z_vx", 3), namedManual("🇷🇺RU_svc_a_vx", 4)}
+	for _, doc := range docs {
+		doc["dns"] = object{"servers": []string{"panel-dns.test"}}
+		obj(doc["routing"])["domainMatcher"] = "panel-matcher"
+	}
+	r := c.Render("sub", "xray", "ungrouped", encode(t, docs))
+	out := parsed(t, r, 4)
+	if strings.Contains(string(r.Body), "panel-") || strings.Contains(string(r.Body), "_svc_") || strings.Contains(string(r.Body), "_exp_") {
+		t.Fatal("unapproved panel settings")
+	}
+	for i, d := range out {
+		last := arr(obj(d["routing"])["rules"])
+		want := "proxy"
+		if i%2 == 1 {
+			want = "direct"
+		}
+		if obj(last[len(last)-1])["outboundTag"] != want {
+			t.Fatal("direction", i)
+		}
+	}
+	for _, bad := range [][]byte{nil, encode(t, docs[2:]), encode(t, pairs(c)), []byte("[]")} {
+		if !c.Render("sub", "xray", "paired", bad).Rejected {
+			t.Fatal("unclassified source permitted")
 		}
 	}
 }

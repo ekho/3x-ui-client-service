@@ -1,6 +1,7 @@
 package profiles
 
 import (
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"net/url"
@@ -18,6 +19,7 @@ type Rules struct {
 	RUDomains      []string   `json:"ruDomains,omitempty"`
 	RUIPs          []string   `json:"ruIps,omitempty"`
 	ForeignDomains []string   `json:"foreignDomains,omitempty"`
+	ForeignIPs     []string   `json:"foreignIps,omitempty"`
 	Fwd            Exceptions `json:"fwd,omitzero"`
 	Rev            Exceptions `json:"rev,omitzero"`
 }
@@ -28,9 +30,10 @@ type Exceptions struct {
 }
 
 var (
-	domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	errRules    = errors.New("invalid or conflicting routing rules")
-	errDNS      = errors.New("invalid routing resolver configuration")
+	ErrProfileTooLarge = errors.New("estimated routing document exceeds profile budget")
+	domainLabel        = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	errRules           = errors.New("invalid or conflicting routing rules")
+	errDNS             = errors.New("invalid routing resolver configuration")
 )
 
 func hostname(s string) bool {
@@ -45,9 +48,10 @@ func hostname(s string) bool {
 	return true
 }
 
-// Normalize at the trust boundary. Raw Xray expressions and arbitrary geodata
+// NormalizeDestination returns the canonical value and whether it is an IPv4 prefix.
+// Raw Xray expressions and arbitrary geodata
 // selectors are not valid API destinations.
-func destination(s string) (string, bool, error) {
+func NormalizeDestination(s string) (string, bool, error) {
 	if ip, err := netip.ParseAddr(s); err == nil && ip.Is4() {
 		return ip.String() + "/32", true, nil
 	}
@@ -72,22 +76,22 @@ func (r Rules) Validate() error {
 
 func (r Rules) normalized() (Rules, error) {
 	total := 0
-	for _, list := range []*[]string{&r.Block, &r.ForceDirect, &r.ForceProxy, &r.Fwd.ForceDirect, &r.Fwd.ForceProxy, &r.Rev.ForceDirect, &r.Rev.ForceProxy, &r.RUDomains, &r.RUIPs, &r.ForeignDomains} {
+	for _, list := range []*[]string{&r.Block, &r.ForceDirect, &r.ForceProxy, &r.Fwd.ForceDirect, &r.Fwd.ForceProxy, &r.Rev.ForceDirect, &r.Rev.ForceProxy, &r.RUDomains, &r.RUIPs, &r.ForeignDomains, &r.ForeignIPs} {
 		total += len(*list)
 		if total > 4096 {
 			return Rules{}, errRules
 		}
 		clean := make([]string, 0, len(*list))
 		for _, raw := range *list {
-			value, ip, err := destination(raw)
-			if err != nil || (ip && (list == &r.RUDomains || list == &r.ForeignDomains)) || (!ip && list == &r.RUIPs) {
+			value, ip, err := NormalizeDestination(raw)
+			if err != nil || (ip && (list == &r.RUDomains || list == &r.ForeignDomains)) || (!ip && (list == &r.RUIPs || list == &r.ForeignIPs)) {
 				return Rules{}, errRules
 			}
 			clean = append(clean, value)
 		}
 		*list = unique(nil, clean)
 	}
-	for _, pair := range []Exceptions{r.Fwd, r.Rev, {r.ForceDirect, r.ForceProxy}, {r.RUDomains, r.ForeignDomains}} {
+	for _, pair := range []Exceptions{r.Fwd, r.Rev, {r.ForceDirect, r.ForceProxy}, {r.RUDomains, r.ForeignDomains}, {r.RUIPs, r.ForeignIPs}} {
 		if conflict(pair.ForceDirect, pair.ForceProxy) {
 			return Rules{}, errRules
 		}
@@ -147,10 +151,29 @@ func (c Config) WithRules(add Rules) (Config, error) {
 		Block: slices.Concat(base.Block, add.Block), ForceDirect: slices.Concat(base.ForceDirect, add.ForceDirect),
 		ForceProxy: slices.Concat(base.ForceProxy, add.ForceProxy), RUDomains: slices.Concat(base.RUDomains, add.RUDomains),
 		RUIPs: slices.Concat(base.RUIPs, add.RUIPs), ForeignDomains: slices.Concat(base.ForeignDomains, add.ForeignDomains),
-		Fwd: merge(base.Fwd, add.Fwd), Rev: merge(base.Rev, add.Rev),
+		ForeignIPs: slices.Concat(base.ForeignIPs, add.ForeignIPs),
+		Fwd:        merge(base.Fwd, add.Fwd), Rev: merge(base.Rev, add.Rev),
 	}).normalized()
 	if err != nil {
 		return Config{}, err
+	}
+	if !merged.empty() {
+		// Reject even a broader editable prefix that could shadow a protected
+		// destination. Do not silently drop it just because protection wins.
+		protected := slices.Concat(localDomains, c.SafeSites,
+			[]string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3"})
+		for _, raw := range c.ControlIPs {
+			if v, ip, e := NormalizeDestination(raw); e == nil && ip {
+				protected = append(protected, v)
+			}
+		}
+		for name, ip := range c.DNSHosts {
+			protected = append(protected, "full:"+name, ip+"/32")
+		}
+		all := slices.Concat(merged.Block, merged.ForceDirect, merged.ForceProxy, merged.Fwd.ForceDirect, merged.Fwd.ForceProxy, merged.Rev.ForceDirect, merged.Rev.ForceProxy, merged.RUDomains, merged.RUIPs, merged.ForeignDomains, merged.ForeignIPs)
+		if conflict(protected, all) {
+			return Config{}, errRules
+		}
 	}
 	c.Rules = merged
 	c.canonical, err = c.displayIndex()
@@ -163,12 +186,37 @@ func (c Config) WithRules(add Rules) (Config, error) {
 	if !c.validBaseLists() {
 		return Config{}, errRules
 	}
+	// Diagnostic JSON repeats DNS and routes in each manual and automatic
+	// profile. Count inventory aliases only once and reserve 2 MiB of the
+	// gateway's 16 MiB for transports, balancers and panel metadata.
+	counts := map[string]int{}
+	countries := map[country]bool{}
+	for _, name := range c.canonical {
+		key, _ := parseName(name)
+		counts[key.purpose]++
+		countries[key] = true
+	}
+	for key := range countries {
+		counts[key.purpose]++
+	}
+	budget := 14 << 20
 	for _, direction := range []string{"fwd", "rev"} {
 		for _, balanced := range []bool{false, true} {
-			if _, _, ok := c.composeRules(direction, balanced); !ok {
+			dns, routes, ok := c.composeRules(direction, balanced)
+			if !ok {
 				return Config{}, errDNS
 			}
+			if balanced && counts[direction] > 0 {
+				data, err := json.Marshal([]any{dns, routes})
+				if err != nil || len(data) > budget/counts[direction] {
+					return Config{}, ErrProfileTooLarge
+				}
+				budget -= len(data) * counts[direction]
+			}
 		}
+	}
+	if err := c.ValidateClashDNS(); err != nil {
+		return Config{}, err
 	}
 	return c, nil
 }
@@ -177,7 +225,7 @@ func (c Config) WithRules(add Rules) (Config, error) {
 // geodata selectors separate from editable domains and IP ranges.
 func (c Config) validBaseLists() bool {
 	for _, raw := range c.SafeSites {
-		if v, ip, err := destination(raw); err != nil || ip || v != raw {
+		if v, ip, err := NormalizeDestination(raw); err != nil || ip || v != raw {
 			return false
 		}
 	}
@@ -185,12 +233,12 @@ func (c Config) validBaseLists() bool {
 		if tag, ok := strings.CutPrefix(raw, "geosite:"); ok && domainLabel.MatchString(tag) {
 			continue
 		}
-		if v, ip, err := destination(raw); err != nil || ip || v != raw {
+		if v, ip, err := NormalizeDestination(raw); err != nil || ip || v != raw {
 			return false
 		}
 	}
 	for _, raw := range c.ControlIPs {
-		if _, ip, err := destination(raw); err != nil || !ip {
+		if _, ip, err := NormalizeDestination(raw); err != nil || !ip {
 			return false
 		}
 	}
@@ -198,7 +246,7 @@ func (c Config) validBaseLists() bool {
 		if raw == "geoip:private" || raw == "geoip:ru" {
 			continue
 		}
-		if _, ip, err := destination(raw); err != nil || !ip {
+		if _, ip, err := NormalizeDestination(raw); err != nil || !ip {
 			return false
 		}
 	}
@@ -206,7 +254,7 @@ func (c Config) validBaseLists() bool {
 }
 
 func (r Rules) empty() bool {
-	return len(r.Block)+len(r.ForceDirect)+len(r.ForceProxy)+len(r.RUDomains)+len(r.RUIPs)+len(r.ForeignDomains)+len(r.Fwd.ForceProxy)+len(r.Fwd.ForceDirect)+len(r.Rev.ForceDirect)+len(r.Rev.ForceProxy) == 0
+	return len(r.Block)+len(r.ForceDirect)+len(r.ForceProxy)+len(r.RUDomains)+len(r.RUIPs)+len(r.ForeignDomains)+len(r.ForeignIPs)+len(r.Fwd.ForceProxy)+len(r.Fwd.ForceDirect)+len(r.Rev.ForceDirect)+len(r.Rev.ForceProxy) == 0
 }
 
 func (c Config) resolvers() (ru, other []string, ok bool) {

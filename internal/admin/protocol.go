@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -44,6 +45,13 @@ func (v Result) Send(w http.ResponseWriter, id string) {
 		out["data"] = v.Data
 	} else {
 		e := map[string]any{"code": v.Code, "message": strings.ReplaceAll(strings.ToLower(v.Code), "_", " "), "retryable": code == 429 || code == 503}
+		switch v.Code {
+		case "PROFILE_TOO_LARGE":
+			e["message"] = "При текущем числе подключений правила превышают допустимый размер профиля. Сократите списки маршрутизации."
+		case "CLASH_DNS_CONFLICT":
+			e["domain"] = v.Domain
+			e["message"] = "В смешанном профиле Clash политика DNS общая. Для этого домена прямое и обратное направления требуют разных DNS-серверов."
+		}
 		if v.RetryAfter > 0 {
 			e["retryAfter"] = v.RetryAfter
 			w.Header().Set("Retry-After", strconv.Itoa(v.RetryAfter))
@@ -83,8 +91,13 @@ func (q *Request) Parse(r *http.Request) Result {
 	if typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || typ != "application/json" {
 		return Error(415, "UNSUPPORTED_MEDIA_TYPE")
 	}
-	b, err := io.ReadAll(io.LimitReader(r.Body, 8193))
-	if err != nil || len(b) > 8192 {
+	limit := 8192
+	switch q.Route {
+	case "routing/import", "routing/preview", "routing/apply":
+		limit = 4 << 20
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, int64(limit+1)))
+	if err != nil || len(b) > limit || !utf8.Valid(b) {
 		return bad
 	}
 	// Require an object with exact field names and no duplicate or null values.
@@ -111,8 +124,7 @@ func (q *Request) Parse(r *http.Request) Result {
 	}
 	invalid := Error(422, "INVALID_PARAMETERS")
 	if q.Revision != nil && *q.Revision < 0 || q.ExpectedRevision != nil && *q.ExpectedRevision < 0 ||
-		q.Route == "routing/apply" && (q.ExpectedRevision == nil || q.Rules == nil) ||
-		q.Route == "routing/rollback" && (q.ExpectedRevision == nil || q.Revision == nil) {
+		strings.HasPrefix(q.Route, "routing/") && !q.validRouting(seen) {
 		return invalid
 	}
 	if seen["initiator"] && !actor.MatchString(q.Initiator) {
@@ -172,7 +184,7 @@ func validRuleFields(raw json.RawMessage, direction bool) bool {
 			}
 			continue
 		case "forceDirect", "forceProxy":
-		case "block", "ruDomains", "ruIps", "foreignDomains":
+		case "block", "ruDomains", "ruIps", "foreignDomains", "foreignIps":
 			if direction {
 				return false
 			}

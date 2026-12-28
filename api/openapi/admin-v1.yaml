@@ -438,6 +438,217 @@ paths:
           $ref: '#/components/responses/TooMany'
         default:
           $ref: '#/components/responses/Error'
+  /admin/v1/routing/entries:
+    post:
+      operationId: routing_entries
+      summary: Вывести записи списка и искать по значению или комментарию
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingEntries'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingEntriesResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/routing/add:
+    post:
+      operationId: routing_add
+      summary: Добавить новые записи
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingAdd'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+      description: expectedRevision должен совпадать с текущей версией. При несовпадении сервис вернёт 409 REVISION_CONFLICT,
+        при конфликте правил 422 INVALID_RULES. Повторите исходный запрос с тем же ключом, если ответ потерян.
+  /admin/v1/routing/update:
+    post:
+      operationId: routing_update
+      summary: Изменить значение или комментарий одной записи в её списке
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingUpdate'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+      description: Передайте прежнее значение в previous и один новый элемент в entries. Для сохранения комментария
+        пропустите поле comment, для удаления передайте пустую строку.
+  /admin/v1/routing/remove:
+    post:
+      operationId: routing_remove
+      summary: Удалить записи с указанными списками и значениями
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingRemove'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+      description: expectedRevision должен совпадать с текущей версией. При несовпадении сервис вернёт 409 REVISION_CONFLICT,
+        при конфликте правил 422 INVALID_RULES. Повторите исходный запрос с тем же ключом, если ответ потерян.
+  /admin/v1/routing/import:
+    post:
+      operationId: routing_import
+      summary: Импортировать до 4096 записей одной транзакцией
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingImport'
+      responses:
+        '200':
+          description: Изменение выполнено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MutationResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+      description: До 4 МиБ. Для json передайте entries, для csv строку content с заголовком list,value,comment,
+        для txt строки значений в content и имя list. Merge сохраняет существующие записи. Replace заменяет только
+        один явно выбранный список. Remove удаляет совпадения.
+  /admin/v1/routing/export:
+    post:
+      operationId: routing_export
+      summary: Выгрузить записи в JSON, CSV или TXT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingExport'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingExportResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+      description: JSON возвращает entries. CSV и TXT возвращают content. Для TXT укажите один список, комментарии
+        в него не входят.
+  /admin/v1/routing/preview:
+    post:
+      operationId: routing_preview
+      summary: Проверить изменение без записи и показать разницу
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingPreview'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingDiffResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+      description: Укажите operation и те же поля, что при записи, кроме acknowledge. Лимит 4 МиБ. Версию проверяем
+        повторно при записи.
+  /admin/v1/routing/diff:
+    post:
+      operationId: routing_diff
+      summary: Сравнить исходную версию с указанной или текущей
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingDiff'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingDiffResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/routing/check:
+    post:
+      operationId: routing_check
+      summary: Локально проверить маршруты в двух направлениях
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InputRoutingCheck'
+      responses:
+        '200':
+          description: Успех
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingCheckResponse'
+        '429':
+          $ref: '#/components/responses/TooMany'
+        default:
+          $ref: '#/components/responses/Error'
+      description: Лимит 8 КиБ. Укажите target или от 1 до 100 целей в targets. UNKNOWN означает недостаточно данных.
   /admin/v1/routing/apply:
     post:
       operationId: routing_apply
@@ -1118,7 +1329,19 @@ components:
           properties:
             code:
               type: string
-              description: Машинный код, например INVALID_REQUEST, CONFIRMATION_REQUIRED, IDEMPOTENCY_CONFLICT, RATE_LIMIT_EXCEEDED.
+              description: >-
+                Машинный код, например INVALID_REQUEST, CONFIRMATION_REQUIRED, IDEMPOTENCY_CONFLICT, RATE_LIMIT_EXCEEDED.
+                При проверке и записи правил HTTP 422 PROFILE_TOO_LARGE означает, что при текущем количестве
+                подключений правила превысят допустимый размер профиля. Сократите списки и повторите
+                проверку. HTTP 422 CLASH_DNS_CONFLICT указывает на конфликт DNS (см. domain).
+            domain:
+              type: string
+              description: >-
+                При HTTP 422 CLASH_DNS_CONFLICT в предварительной проверке или записи
+                правил указывает домен, для которого два направления требуют разных
+                DNS-серверов при общей политике смешанного профиля Clash.
+                Ревизия не меняется.
+              examples: ['domain:example.org', 'full:www.example.org']
             message:
               type: string
             retryable:
@@ -1412,6 +1635,579 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/SyncData'
+    RoutingListName:
+      type: string
+      enum:
+      - block
+      - forceDirect
+      - forceProxy
+      - ruDomains
+      - ruIps
+      - foreignDomains
+      - foreignIps
+      - fwd.forceDirect
+      - fwd.forceProxy
+      - rev.forceDirect
+      - rev.forceProxy
+    RuleInput:
+      type: object
+      properties:
+        list:
+          $ref: '#/components/schemas/RoutingListName'
+        value:
+          type: string
+          minLength: 1
+        comment:
+          type: string
+          maxLength: 500
+      additionalProperties: false
+      required:
+      - list
+      - value
+    RuleRecord:
+      type: object
+      properties:
+        list:
+          $ref: '#/components/schemas/RoutingListName'
+        value:
+          type: string
+          minLength: 1
+        comment:
+          type: string
+          maxLength: 500
+        createdBy:
+          type: string
+        updatedBy:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - list
+      - value
+      - comment
+      - createdBy
+      - updatedBy
+      - updatedAt
+      - createdAt
+    RuleChange:
+      type: object
+      properties:
+        before:
+          $ref: '#/components/schemas/RuleRecord'
+        after:
+          $ref: '#/components/schemas/RuleRecord'
+      additionalProperties: false
+      required:
+      - before
+      - after
+    RoutingDecision:
+      type: object
+      properties:
+        classification:
+          type: string
+        matchedRule:
+          type: string
+        source:
+          type: string
+        comment:
+          type: string
+        priority:
+          type: integer
+        route:
+          type: string
+          enum:
+          - direct
+          - proxy
+          - block
+          - UNKNOWN
+        dns:
+          type: string
+          enum:
+          - local
+          - none
+          - ru
+          - foreign
+          - UNKNOWN
+      additionalProperties: false
+      required:
+      - classification
+      - matchedRule
+      - source
+      - priority
+      - route
+      - dns
+    RoutingDiagnosis:
+      type: object
+      properties:
+        target:
+          type: string
+        type:
+          type: string
+          enum:
+          - domain
+          - ip
+        forward:
+          $ref: '#/components/schemas/RoutingDecision'
+        reverse:
+          $ref: '#/components/schemas/RoutingDecision'
+      additionalProperties: false
+      required:
+      - target
+      - type
+      - forward
+      - reverse
+    RoutingEntriesResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          type: object
+          properties:
+            revision:
+              $ref: '#/components/schemas/RoutingRevision'
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/RuleRecord'
+            nextCursor:
+              type:
+              - string
+              - 'null'
+          additionalProperties: false
+          required:
+          - revision
+          - items
+          - nextCursor
+    RoutingDiffResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          type: object
+          properties:
+            revision:
+              $ref: '#/components/schemas/RoutingRevision'
+            fromRevision:
+              $ref: '#/components/schemas/RoutingRevision'
+            added:
+              type: array
+              items:
+                $ref: '#/components/schemas/RuleRecord'
+            removed:
+              type: array
+              items:
+                $ref: '#/components/schemas/RuleRecord'
+            updated:
+              type: array
+              items:
+                $ref: '#/components/schemas/RuleChange'
+          additionalProperties: false
+          required:
+          - revision
+          - fromRevision
+          - added
+          - removed
+          - updated
+    RoutingExportResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          type: object
+          properties:
+            revision:
+              $ref: '#/components/schemas/RoutingRevision'
+            format:
+              type: string
+              enum:
+              - json
+              - csv
+              - txt
+            entries:
+              type: array
+              items:
+                $ref: '#/components/schemas/RuleInput'
+            list:
+              $ref: '#/components/schemas/RoutingListName'
+            content:
+              type: string
+          additionalProperties: false
+          required:
+          - revision
+          - format
+          oneOf:
+          - required:
+            - entries
+          - required:
+            - content
+    RoutingCheckResponse:
+      type: object
+      required:
+      - success
+      - requestId
+      - data
+      properties:
+        success:
+          type: boolean
+          const: true
+        requestId:
+          type: string
+        data:
+          type: object
+          properties:
+            revision:
+              $ref: '#/components/schemas/RoutingRevision'
+            geodataVersion:
+              type: string
+            warnings:
+              type: array
+              items:
+                type: string
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/RoutingDiagnosis'
+          additionalProperties: false
+          required:
+          - revision
+          - geodataVersion
+          - warnings
+          - items
+    InputRoutingEntries:
+      type: object
+      properties:
+        list:
+          $ref: '#/components/schemas/RoutingListName'
+        search:
+          type: string
+        limit:
+          $ref: '#/components/schemas/limit'
+        cursor:
+          $ref: '#/components/schemas/cursor'
+        revision:
+          $ref: '#/components/schemas/RoutingRevision'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+      required:
+      - list
+    InputRoutingAdd:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleInput'
+          maxItems: 4096
+          minItems: 1
+        expectedRevision:
+          $ref: '#/components/schemas/RoutingRevision'
+        acknowledge:
+          $ref: '#/components/schemas/acknowledge'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+        description:
+          type: string
+          maxLength: 500
+      additionalProperties: false
+      required:
+      - entries
+      - expectedRevision
+      - acknowledge
+    InputRoutingUpdate:
+      type: object
+      properties:
+        previous:
+          type: string
+          minLength: 1
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleInput'
+          maxItems: 1
+          minItems: 1
+        expectedRevision:
+          $ref: '#/components/schemas/RoutingRevision'
+        acknowledge:
+          $ref: '#/components/schemas/acknowledge'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+        description:
+          type: string
+          maxLength: 500
+      additionalProperties: false
+      required:
+      - previous
+      - entries
+      - expectedRevision
+      - acknowledge
+    InputRoutingRemove:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleInput'
+          maxItems: 4096
+          minItems: 1
+        expectedRevision:
+          $ref: '#/components/schemas/RoutingRevision'
+        acknowledge:
+          $ref: '#/components/schemas/acknowledge'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+        description:
+          type: string
+          maxLength: 500
+      additionalProperties: false
+      required:
+      - entries
+      - expectedRevision
+      - acknowledge
+    InputRoutingImport:
+      type: object
+      properties:
+        format:
+          type: string
+          enum:
+          - json
+          - csv
+          - txt
+        expectedRevision:
+          $ref: '#/components/schemas/RoutingRevision'
+        acknowledge:
+          $ref: '#/components/schemas/acknowledge'
+        mode:
+          type: string
+          enum:
+          - merge
+          - replace
+          - remove
+          default: merge
+        list:
+          $ref: '#/components/schemas/RoutingListName'
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleInput'
+          maxItems: 4096
+        content:
+          type: string
+        initiator:
+          $ref: '#/components/schemas/initiator'
+        description:
+          type: string
+          maxLength: 500
+      additionalProperties: false
+      required:
+      - format
+      - expectedRevision
+      - acknowledge
+      oneOf:
+      - properties:
+          format:
+            const: json
+        required:
+        - entries
+        not:
+          required:
+          - content
+      - properties:
+          format:
+            enum:
+            - csv
+            - txt
+        required:
+        - content
+        not:
+          required:
+          - entries
+      if:
+        anyOf:
+        - required:
+          - format
+          properties:
+            format:
+              const: txt
+        - required:
+          - mode
+          properties:
+            mode:
+              const: replace
+      then:
+        required:
+        - list
+    InputRoutingExport:
+      type: object
+      properties:
+        revision:
+          $ref: '#/components/schemas/RoutingRevision'
+        list:
+          $ref: '#/components/schemas/RoutingListName'
+        format:
+          type: string
+          enum:
+          - json
+          - csv
+          - txt
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+      if:
+        anyOf:
+        - required:
+          - format
+          properties:
+            format:
+              const: txt
+      then:
+        required:
+        - list
+    InputRoutingPreview:
+      type: object
+      properties:
+        expectedRevision:
+          $ref: '#/components/schemas/RoutingRevision'
+        operation:
+          type: string
+          enum:
+          - apply
+          - rollback
+          - add
+          - update
+          - remove
+          - import
+        revision:
+          $ref: '#/components/schemas/RoutingRevision'
+        list:
+          $ref: '#/components/schemas/RoutingListName'
+        rules:
+          $ref: '#/components/schemas/RoutingRules'
+        previous:
+          type: string
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleInput'
+          maxItems: 4096
+        format:
+          type: string
+          enum:
+          - json
+          - csv
+          - txt
+        mode:
+          type: string
+          enum:
+          - merge
+          - replace
+          - remove
+          default: merge
+        content:
+          type: string
+        description:
+          type: string
+          maxLength: 500
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+      required:
+      - expectedRevision
+      - operation
+      oneOf:
+      - properties:
+          operation:
+            const: apply
+        required:
+        - rules
+      - properties:
+          operation:
+            const: rollback
+        required:
+        - revision
+      - properties:
+          operation:
+            const: add
+        required:
+        - entries
+      - properties:
+          operation:
+            const: update
+        required:
+        - previous
+        - entries
+      - properties:
+          operation:
+            const: remove
+        required:
+        - entries
+      - properties:
+          operation:
+            const: import
+        required:
+        - format
+    InputRoutingDiff:
+      type: object
+      properties:
+        fromRevision:
+          $ref: '#/components/schemas/RoutingRevision'
+        revision:
+          $ref: '#/components/schemas/RoutingRevision'
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+      required:
+      - fromRevision
+    InputRoutingCheck:
+      type: object
+      properties:
+        target:
+          type: string
+          minLength: 1
+        targets:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          minItems: 1
+          maxItems: 100
+        initiator:
+          $ref: '#/components/schemas/initiator'
+      additionalProperties: false
+      oneOf:
+      - required:
+        - target
+      - required:
+        - targets
     RoutingRevision:
       type: integer
       format: int64
@@ -1458,6 +2254,11 @@ components:
           items:
             type: string
             minLength: 1
+        foreignIps:
+          type: array
+          items:
+            type: string
+            minLength: 1
         foreignDomains:
           type: array
           items:
@@ -1469,8 +2270,7 @@ components:
           $ref: '#/components/schemas/RoutingExceptions'
       additionalProperties: false
       description: 'Домены (включая поддомены) или full: для точного совпадения. Для IP используйте IPv4 или канонический CIDR.
-        fwd и rev задают исключения по направлениям. Пустой объект удаляет все исключения. Максимальный размер всего запроса 8192
-        байта.'
+        fwd и rev задают исключения по направлениям. Пустой объект удаляет все исключения. До 4096 записей. Максимальный размер полной замены 4 МиБ.'
     RoutingData:
       type: object
       properties:
@@ -1485,6 +2285,12 @@ components:
     RoutingEntry:
       type: object
       properties:
+        requestId:
+          type: string
+        description:
+          type: string
+        initiator:
+          type: string
         revision:
           $ref: '#/components/schemas/RoutingRevision'
         createdAt:
@@ -1558,6 +2364,9 @@ components:
     InputRoutingApply:
       type: object
       properties:
+        description:
+          type: string
+          maxLength: 500
         expectedRevision:
           $ref: '#/components/schemas/RoutingRevision'
         rules:
@@ -1574,6 +2383,11 @@ components:
     InputRoutingRollback:
       type: object
       properties:
+        description:
+          type: string
+          maxLength: 500
+        list:
+          $ref: '#/components/schemas/RoutingListName'
         expectedRevision:
           $ref: '#/components/schemas/RoutingRevision'
         revision:

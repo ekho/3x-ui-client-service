@@ -157,7 +157,7 @@ func TestDenials(t *testing.T) {
 }
 
 func TestNative(t *testing.T) {
-	h := testGateway(t, Config{Transform: func(context.Context, string, string, []byte) (Result, error) { return Result{}, nil }}, func(w http.ResponseWriter, r *http.Request) {
+	h := testGateway(t, Config{}, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Subscription-Userinfo", "upload=412; download=44;total=0; expire=50")
 		_, _ = io.WriteString(w, r.URL.RequestURI())
 	})
@@ -181,6 +181,71 @@ func TestUsage(t *testing.T) {
 	} {
 		if got, _ := publicUsage(in); got != want {
 			t.Errorf("%s: got %q", in, got)
+		}
+	}
+}
+
+func TestGeneratedFormatsUseOneAuthorizedDocument(t *testing.T) {
+	var requests atomic.Int32
+	const profile = "[{}]"
+	const yaml = "proxies: []\nrules: []\n"
+	var renderer string
+	h := testGateway(t, Config{Transform: func(_ context.Context, key, app string, b []byte) (Result, error) {
+		renderer = app
+		if string(b) != profile {
+			t.Fatal("wrong input")
+		}
+		switch key {
+		case "empty":
+			return Result{}, ErrNoChannels
+		case "failed":
+			return Result{}, nil
+		}
+		if app == "clash" {
+			return Result{Body: []byte(yaml)}, nil
+		}
+		return Result{Body: []byte(profile)}, nil
+	}}, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if !strings.HasPrefix(r.URL.Path, "/json/") || r.URL.RawQuery != "" || r.Header.Get("X-Hwid") != "synthetic" {
+			t.Error("lost authorization or wrong origin")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/denied") {
+			w.Header().Set("X-Hwid-Blocked", "true")
+			w.WriteHeader(404)
+			return
+		}
+		_, _ = io.WriteString(w, profile)
+	})
+	for _, tt := range []struct{ path, ua, want string }{
+		{"/sub/test?format=clash", "Happ", "clash"}, {"/sub/test?format=yaml", "INCY", "clash"},
+		{"/sub/test", "Mihomo/1.19", "clash"}, {"/clash/test", "Happ", "clash"},
+		{"/json/test", "Mihomo", "xray"}, {"/json/test", "Happ", "happ"},
+		{"/clash/test?format=json", "curl", "xray"}, {"/sub/test?format=json", "INCY", "incy"},
+	} {
+		for _, method := range []string{"GET", "HEAD"} {
+			renderer = ""
+			before := requests.Load()
+			w := call(h, method, tt.path, tt.ua)
+			body, ext := profile, "json"
+			if tt.want == "clash" {
+				body, ext = yaml, "yaml"
+			}
+			if method == "HEAD" {
+				body = ""
+			}
+			if w.Code != 200 || w.Body.String() != body || renderer != tt.want || !strings.HasSuffix(w.Header().Get("Content-Disposition"), "."+ext+`"`) || requests.Load() != before+1 {
+				t.Errorf("%s %s: %d renderer=%q", method, tt.path, w.Code, renderer)
+			}
+		}
+	}
+	for path, code := range map[string]int{"/clash/denied": 404, "/sub/empty?format=yaml": 404, "/json/failed": 503} {
+		renderer = ""
+		before := requests.Load()
+		w := call(h, "GET", path, "client")
+		if w.Code != code || w.Body.Len() != 0 || requests.Load() != before+1 || path == "/clash/denied" && (renderer != "" || w.Header().Get("X-Hwid-Blocked") != "true") {
+			t.Errorf("unexpected fallback: %s %d", path, w.Code)
 		}
 	}
 }

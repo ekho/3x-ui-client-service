@@ -2,6 +2,7 @@ package profiles
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -122,17 +123,15 @@ func TestPerDirectionPolicy(t *testing.T) {
 				ru, other = other, ru
 			}
 			remaining := map[string]string{"doh-direct": "direct", "doh-proxy": proxy, "split-dns": "block", "53": "resolve", "domain:localhost": "direct", "domain:safe.test": "direct", "geoip:private": "direct-local", "::/0": "block", "domain:denied.test": "block", "domain:priority.test": proxy, "domain:protected.test": proxy, "domain:external.test": other, "domain:ru.test": ru, "geosite:category-ru": ru, "domain:ru": ru, "domain:su": ru, "domain:xn--p1ai": ru, "geoip:ru": ru, "203.0.113.1/32": ru, "tcp,udp": other}
-			if purpose == "fwd" {
-				remaining["geoip:!ru"] = proxy
-			}
+			remaining["regexp:.+"] = other
 			for _, r := range policy.Rules {
-				if slices.Contains(r.IP, "geoip:ru") {
-					if _, pending := remaining["geoip:!ru"]; pending {
-						t.Fatal("mixed DNS answer could bypass the VPN")
-					}
+				if slices.Contains(r.IP, "geoip:!ru") {
+					t.Fatal("public IP must not override unknown domain")
 				}
-				if purpose == "rev" && slices.Contains(r.IP, "geoip:!ru") {
-					t.Fatal("reverse mode must prefer Russian IPs via VPN")
+				if len(r.IP) > 0 && !slices.Contains(r.IP, "geoip:private") && !slices.Contains(r.IP, "::/0") {
+					if _, pending := remaining["regexp:.+"]; pending {
+						t.Fatal("IP decision before domain default")
+					}
 				}
 				for _, key := range slices.Concat(r.Domain, r.IP, r.InboundTag, []string{r.Port}) {
 					if want, ok := remaining[key]; ok {
@@ -218,5 +217,72 @@ func TestLocalAddressGuard(t *testing.T) {
 				t.Fatal("missing local outbound")
 			}
 		}
+	}
+}
+
+func TestEditableRulesProtectInfrastructure(t *testing.T) {
+	c := rulesFixture()
+	for _, r := range []Rules{
+		{ForeignIPs: []string{"example.com"}},
+		{ForeignIPs: []string{"8.8.8.0/24"}, RUIPs: []string{"8.8.8.8"}},
+		{ForceDirect: []string{"home.arpa"}},
+		{Block: []string{"full:d.safe.test"}},
+		{Rev: Exceptions{ForceProxy: []string{"test"}}},
+		{ForeignIPs: []string{"198.51.100.0/24"}},
+		{ForceProxy: []string{"10.0.0.1"}},
+		{RUDomains: []string{"ru.example"}},
+	} {
+		if _, err := c.WithRules(r); err == nil {
+			t.Fatalf("accepted conflicting override: %+v", r)
+		}
+	}
+	c, err := c.WithRules(Rules{ForeignIPs: []string{"8.8.8.8"}, RUIPs: []string{"77.88.8.8"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, purpose := range []string{"fwd", "rev"} {
+		want := map[string]string{"foreignIps": "proxy", "ruIps": "direct"}
+		if purpose == "rev" {
+			want["foreignIps"], want["ruIps"] = "direct", "proxy"
+		}
+		priority := 0
+		for _, step := range c.RoutePolicy(purpose) {
+			if step.Priority < priority {
+				t.Fatal("out of order")
+			}
+			priority = step.Priority
+			if target, ok := want[step.Source]; ok {
+				if step.Target != target || priority != 6 {
+					t.Fatalf("bad step %+v", step)
+				}
+				delete(want, step.Source)
+			}
+		}
+		if len(want) != 0 || priority != 10 {
+			t.Fatal("incomplete policy")
+		}
+	}
+}
+
+func TestInventoryRoutingSizeBudget(t *testing.T) {
+	c := rulesFixture()
+	c.DisplayNames = map[string]string{}
+	var rules Rules
+	for i := range 4096 {
+		rules.RUDomains = append(rules.RUDomains, fmt.Sprintf("%d.%s.%s.test", i, strings.Repeat("a", 60), strings.Repeat("b", 60)))
+	}
+	for i := range 20 {
+		c.DisplayNames[fmt.Sprintf("🇳🇱NL_fwd_node%d_vx", i)] = fmt.Sprintf("🇳🇱 Нидерланды %d", i+1)
+		if i == 0 {
+			if _, err := c.WithRules(rules); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := c.WithRules(rules); err != ErrProfileTooLarge {
+		t.Fatalf("expected size rejection, got %v", err)
+	}
+	if _, err := c.WithRules(Rules{}); err != nil {
+		t.Fatal(err)
 	}
 }

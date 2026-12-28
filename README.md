@@ -121,7 +121,21 @@ With POLICY_FILE configured, POST to `/admin/v1/routing/get` with `{}` to
 read the active revision and its exceptions. Use `routing/list` to page through
 history and `routing/get` with a revision number for an older entry. Revision
 zero uses the deployed base alone. Neither resolver URLs nor the base policy
-are exposed. The request size limit is 8192 bytes.
+are exposed. The request size limit is 8192 bytes except for apply, preview
+and import (4 MiB). The combined policy allows 4096 entries, subject to the
+[profile size and mixed DNS checks](internal/profiles/README.md).
+
+Use `routing/entries` to search up to 200 rows per page. Preview changes
+with `routing/preview` and the same expected revision before add, update,
+remove, import, apply or rollback. Imports support JSON, CSV and TXT.
+Read `routing/export` for a portable copy and `routing/diff` for changes.
+See [the v1 contract](api/openapi/admin-v1.yaml) for request fields.
+
+Use `routing/check` with up to 100 hostnames or IPs in `targets`. No DNS
+lookup is performed. Mount the directory containing verified Loyalsoldier
+bundles at `/etc/geodata` read-only. Check warnings and geodataVersion before
+using a result. A missing category can produce UNKNOWN. Devices may run a
+different version. The gateway does not depend on these files to issue feeds.
 
 `routing/apply` replaces the complete exception set. `routing/rollback` copies
 a previous revision into a new one. Both require the current
@@ -129,7 +143,7 @@ a previous revision into a new one. Both require the current
 returns 409. Both validate against the current base, check profile generation
 in both directions, commit the revision with the audit event, publish the
 policy and invalidate cached feed metadata. Reads use the read quota.
-Changes share the accounts quota. Run one active service instance per database.
+Changes share the accounts quota. Preview and check use the diagnostics quota. Run one active service instance per database.
 
 When the cabinet is enabled, keep the parent directory of SQLITE_PATH on a
 private, writable, persistent volume even with PostgreSQL. The service stores

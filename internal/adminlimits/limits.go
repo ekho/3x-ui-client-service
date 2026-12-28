@@ -156,7 +156,7 @@ func category(route string) string {
 		return "link"
 	case "devices/rename", "devices/block", "devices/unblock", "devices/unlink":
 		return "devices"
-	case "routing/apply", "routing/rollback", "accounts/block", "accounts/unblock", "accounts/sync", "cache/invalidate":
+	case "routing/apply", "routing/rollback", "routing/add", "routing/update", "routing/remove", "routing/import", "accounts/block", "accounts/unblock", "accounts/sync", "cache/invalidate":
 		return "accounts"
 	case "subscriptions/rotate", "subscriptions/emergency":
 		return "rotation"
@@ -166,7 +166,7 @@ func category(route string) string {
 		return "auth"
 	case "operations/get", "operations/list", "subscriptions/status", "sync/status":
 		return "status"
-	case "metrics", "health":
+	case "metrics", "health", "routing/check", "routing/preview":
 		return "diagnostics"
 	case "sync/run":
 		return "sync"

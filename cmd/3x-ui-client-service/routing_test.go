@@ -140,6 +140,21 @@ func TestRoutingRevisions(t *testing.T) {
 				t.Fatal(err)
 			}
 			check("rollback", `{"expectedRevision":2,"revision":1,"acknowledge":true}`, 5, 200)
+			const rows = `"entries":[{"list":"foreignIps","value":"203.0.113.1","comment":"support"}]`
+			check("preview", `{"operation":"add","expectedRevision":3,`+rows+`}`, 0, 200)
+			check("add", `{"expectedRevision":3,"acknowledge":true,`+rows+`}`, 6, 200)
+			if got := check("entries", `{"list":"foreignIps"}`, 0, 200); !strings.Contains(got, "support") {
+				t.Fatal(got)
+			}
+			check("update", `{"expectedRevision":4,"acknowledge":true,"previous":"203.0.113.1","entries":[{"list":"foreignIps","value":"203.0.113.2"}]}`, 7, 200)
+			check("import", `{"expectedRevision":5,"acknowledge":true,"list":"block","format":"txt","content":"blocked.test"}`, 8, 200)
+			check("remove", `{"expectedRevision":6,"acknowledge":true,"entries":[{"list":"block","value":"blocked.test"}]}`, 9, 200)
+			check("rollback", `{"expectedRevision":7,"acknowledge":true,"list":"foreignIps","revision":4}`, 10, 200)
+			if got := check("export", `{"format":"csv"}`, 0, 200); !strings.Contains(got, "203.0.113.1/32,support") || strings.Contains(got, "203.0.113.2") {
+				t.Fatal(got)
+			}
+			check("diff", `{"fromRevision":5,"revision":8}`, 0, 200)
+			check("check", `{"target":"203.0.113.1"}`, 0, 200)
 			// Simulate restoring an older DB while retaining the latest local state.
 			if _, err := h.db.Exec("DELETE FROM routing_revisions WHERE revision>1"); err != nil {
 				t.Fatal(err)

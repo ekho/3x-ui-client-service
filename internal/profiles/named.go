@@ -144,38 +144,12 @@ func (c Config) named(docs []object, agent, view, platform string) (Result, bool
 			return Result{Rejected: true}, true
 		}
 	}
-	var entries []entry
-	counts := map[string]int{}
-	seen := map[string]bool{}
+	entries, counts := c.namedEntries(docs, agent)
 	hasForward, hasReverse := false, false
-	for _, d := range docs {
-		name, _, _ := strings.Cut(str(d["remarks"]), "|")
-		name = strings.TrimSpace(name)
-		if mapped {
-			name = c.canonical[c.DisplayNames[name]]
-			if name == "" {
-				continue
-			}
-			d["remarks"] = DisplayName(c.DisplayNames, str(d["remarks"]))
-		}
-		key, ch := parseName(name)
-		// Once names are active, only an unambiguous purpose can authorize
-		// the choice of routing policy. This also excludes service inbounds.
-		if key.purpose == "" || !manualDoc(d, agent) || str(proxy(d)["protocol"]) == "" || obj(proxy(d)["settings"]) == nil {
-			continue
-		}
-		raw, _ := json.Marshal(d)
-		if seen[string(raw)] {
-			continue
-		}
-		seen[string(raw)] = true
-		counts[name]++
-		entries = append(entries, entry{d, name, ch, key})
-	}
 	buckets := map[country][]int{}
 	var order []country
 	for i, e := range entries {
-		if view != "compact" && view != "diagnostic" || e.key.purpose != "fwd" && e.key.purpose != "rev" || counts[e.name] > 1 || !compatible(proxy(e.doc), e.kind) {
+		if view != "compact" && view != "diagnostic" || counts[e.name] > 1 || !compatible(proxy(e.doc), e.kind) {
 			continue
 		}
 		if len(buckets[e.key]) == 0 {
@@ -222,7 +196,7 @@ func (c Config) named(docs []object, agent, view, platform string) (Result, bool
 	configureProbes(generated, platform)
 	for i, e := range entries {
 		if view != "compact" || !used[i] {
-			if (e.key.purpose == "fwd" || e.key.purpose == "rev") && !c.applyRules(e.doc, e.key.purpose, false) {
+			if !c.applyRules(e.doc, e.key.purpose, false) {
 				continue
 			}
 			generated = append(generated, e.doc)
@@ -251,4 +225,36 @@ func hasNames(docs []object) bool {
 		}
 	}
 	return false
+}
+
+func (c Config) namedEntries(docs []object, agent string) ([]entry, map[string]int) {
+	var entries []entry
+	counts := map[string]int{}
+	seen := map[string]bool{}
+	mapped := len(c.DisplayNames) > 0
+	for _, d := range docs {
+		name, _, _ := strings.Cut(str(d["remarks"]), "|")
+		name = strings.TrimSpace(name)
+		if mapped {
+			name = c.canonical[c.DisplayNames[name]]
+			if name == "" {
+				continue
+			}
+			d["remarks"] = DisplayName(c.DisplayNames, str(d["remarks"]))
+		}
+		key, ch := parseName(name)
+		// Once names are active, only an unambiguous purpose can authorize
+		// the choice of routing policy. This also excludes service inbounds.
+		if (key.purpose != "fwd" && key.purpose != "rev") || !manualDoc(d, agent) || str(proxy(d)["protocol"]) == "" || obj(proxy(d)["settings"]) == nil {
+			continue
+		}
+		raw, _ := json.Marshal(d)
+		if seen[string(raw)] {
+			continue
+		}
+		seen[string(raw)] = true
+		counts[name]++
+		entries = append(entries, entry{d, name, ch, key})
+	}
+	return entries, counts
 }

@@ -85,8 +85,8 @@ func TestDisplayLabels(t *testing.T) {
 	c := fixture()
 	c.DisplayNames = names
 	c.HappView = "diagnostic"
-	got := parsed(t, c.Render("key", "happ", "paired", encode(t, docs)), 6)
-	for i, want := range []string{"🇫🇷 Франция ⚡", "🇨🇭 Швейцария ⚡", "🇫🇷 Франция 3", label, "🇨🇭 Швейцария 1", "🇫🇷 Франция 🧪 2"} {
+	got := parsed(t, c.Render("key", "happ", "paired", encode(t, docs)), 5)
+	for i, want := range []string{"🇫🇷 Франция ⚡", "🇨🇭 Швейцария ⚡", "🇫🇷 Франция 3", label, "🇨🇭 Швейцария 1"} {
 		if got[i]["remarks"] != want {
 			t.Fatalf("entry %d got %v want %s", i, got[i]["remarks"], want)
 		}

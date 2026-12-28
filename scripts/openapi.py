@@ -12,6 +12,10 @@ from openapi_spec_validator import validate
 SOURCE = Path('api/openapi/admin-v1.yaml')
 PREFIX = '/admin/v1/'
 VALUES = dict(revision=0, expectedRevision=1, rules={'forceDirect':['example.org']},
+              fromRevision=0, list='forceProxy', mode='merge', format='json',
+              operation='add', entries=[{'list':'forceProxy', 'value':'example.org'}],
+              content='list,value,comment\nforceProxy,example.org,demo\n', description='demo',
+              previous='example.org', search='example.org', target='example.org', targets=['example.org'],
               account='ABCD-1234-EFGH', email='example@example.invalid', clientId=1,
               device='a'*64, name='Телефон', node='node_demo', initiator='admin',
               limit=50, cursor='1', operationId='op_demo', acknowledge=True, decommissioned=True)
@@ -47,12 +51,19 @@ def check(doc):
         for option in schema.get('oneOf', [{}]):
             must = required.union(option.get('required', []))
             body = {k: VALUES[k] for k in must}
+            if route == 'routing/import' and 'content' in body:
+                body['format'] = 'csv'
+            if route == 'routing/preview':
+                body['operation'] = option['properties']['operation']['const']
+                if body['operation'] == 'import':
+                    body['entries'] = VALUES['entries']
+            Draft202012Validator({'components': doc['components'], **schema}).validate(body)
             cases.append(dict(sample, Body=body))
             if key:
                 cases.append(dict(sample, Body=body, Key=False, Valid=False))
             for k in must:
                 cases.append(dict(sample, Body={p:v for p,v in body.items() if p != k}, Valid=False))
-        # The two search criteria are mutually exclusive.
+        # A body with every property violates mutually exclusive branches.
         cases.append(dict(sample, Body={k: VALUES[k] for k in fields[route]}, Valid='oneOf' not in schema))
     registry = json.loads(subprocess.check_output(
         ['go', 'run', './api/openapi'], input=json.dumps(cases).encode()))
@@ -100,6 +111,13 @@ pre{{overflow:auto;background:#f1f5f8;padding:1em}}a{{color:#165988}}summary{{cu
         if 'requestBody' in op:
             request = expand(op['requestBody']['content']['application/json']['schema'])
             example = {k:VALUES[k] for k in request['properties'] if k not in ('cursor','email')}
+            if 'oneOf' in request:
+                keys = set(request.get('required', [])) | set(request['oneOf'][0]['required'])
+                example = {k:v for k,v in VALUES.items() if k in keys}
+                if op['operationId'] == 'routing_preview':
+                    example['operation'] = 'apply'
+            if 'description' in op:
+                yield '<p>' + esc(op['description']) + '</p>'
             yield '<h3>Пример запроса</h3>' + pretty(example)
             yield '<details><summary>Схема запроса</summary>' + pretty(request) + '</details>'
         for status, response in expand(op['responses']).items():

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -58,7 +59,7 @@ func (s Store) Do(ctx context.Context, q Request, allow func() int, exec func() 
 		}
 		return s.audit(ctx, q, "", exec())
 	}
-	routing := q.Route == "routing/apply" || q.Route == "routing/rollback"
+	routing := strings.HasPrefix(q.Route, "routing/")
 	if routing && s.Routing != nil {
 		s.Routing.mu.Lock()
 		defer s.Routing.mu.Unlock()
@@ -92,9 +93,9 @@ func (s Store) Do(ctx context.Context, q Request, allow func() int, exec func() 
 	}
 	if n == 0 {
 		_ = tx.Rollback()
-		var prev, status, reason string
+		var prev, status, reason, domain string
 		var code, retry int
-		err := s.DB.QueryRowContext(ctx, "SELECT operation_id,body_hash,status,outcome,error_code,retry_after FROM admin_operations WHERE key_hash=$1", hash(q.Key)).Scan(&id, &prev, &status, &code, &reason, &retry)
+		err := s.DB.QueryRowContext(ctx, "SELECT operation_id,body_hash,status,outcome,error_code,retry_after,error_domain FROM admin_operations WHERE key_hash=$1", hash(q.Key)).Scan(&id, &prev, &status, &code, &reason, &retry, &domain)
 		if errors.Is(err, sql.ErrNoRows) {
 			return s.audit(ctx, q, "", Error(409, "OPERATION_IN_PROGRESS"))
 		}
@@ -104,7 +105,9 @@ func (s Store) Do(ctx context.Context, q Request, allow func() int, exec func() 
 		if prev != fingerprint {
 			return s.audit(ctx, q, "", Error(409, "IDEMPOTENCY_CONFLICT"))
 		}
-		return s.audit(ctx, q, id, mutationResult(id, status, code, reason, retry))
+		replay := mutationResult(id, status, code, reason, retry)
+		replay.Domain = domain
+		return s.audit(ctx, q, id, replay)
 	}
 	if sec := allow(); sec > 0 {
 		if err := tx.Rollback(); err != nil {

@@ -57,3 +57,24 @@ func TestRoutingConcurrentAndAuditFailure(t *testing.T) {
 		t.Fatal("audit failure changed persistent snapshot")
 	}
 }
+
+func TestRoutingRestartRejectsOlderDatabaseDespitePendingWrite(t *testing.T) {
+	ctx := t.Context()
+	s := fixture(t)
+	path := filepath.Join(t.TempDir(), "state.json")
+	r, err := NewRouting(profiles.Config{}, path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.stage(revision{Number: 3}); err != nil {
+		t.Fatal(err)
+	}
+	r.publish(revision{Number: 3}, profiles.Config{})
+	if err = r.stage(revision{Number: 4}); err != nil {
+		t.Fatal(err)
+	}
+	s.Routing, err = NewRouting(profiles.Config{}, path, nil)
+	if err != nil || s.Routing.Current() != nil || s.RestoreRouting(ctx) == nil {
+		t.Fatal("old DB replaced a known newer snapshot", err)
+	}
+}

@@ -25,11 +25,14 @@ type Routing struct {
 	path       string
 	invalidate func()
 	revision   int64
+	comments   map[string]string
 }
 
 type revision struct {
-	Number int64          `json:"revision"`
-	Rules  profiles.Rules `json:"rules"`
+	metadata  map[string]entryMeta
+	createdAt int64
+	Number    int64          `json:"revision"`
+	Rules     profiles.Rules `json:"rules"`
 }
 
 type snapshot struct {
@@ -51,20 +54,22 @@ func NewRouting(base profiles.Config, path string, invalidate func()) (*Routing,
 	if path != "" {
 		// A new volume, corruption or crash between SQL commit and publication
 		// requires the database. Never serve a guessed version on cold start.
-		if _, e := os.Stat(path + ".pending"); !errors.Is(e, os.ErrNotExist) {
-			return r, nil
-		}
 		b, e := os.ReadFile(path)
 		var snap snapshot
 		if e != nil || json.Unmarshal(b, &snap) != nil || snap.Revision.Number < 0 ||
 			snap.Checksum != snap.Revision.checksum() {
 			return r, nil
 		}
+		// Even an incompatible new base or an interrupted write must not
+		// lower the revision floor of an already committed snapshot.
+		r.revision = snap.Revision.Number
+		if _, e := os.Stat(path + ".pending"); !errors.Is(e, os.ErrNotExist) {
+			return r, nil
+		}
 		cfg, err = base.WithRules(snap.Revision.Rules)
 		if err != nil {
 			return r, nil
 		}
-		r.revision = snap.Revision.Number
 	}
 	r.current.Store(&cfg)
 	return r, nil
@@ -108,14 +113,20 @@ func (r *Routing) stage(v revision) error {
 	return dir.Sync()
 }
 
-func (r *Routing) publish(n int64, cfg profiles.Config) {
+func (r *Routing) publish(v revision, cfg profiles.Config) {
 	if r.path != "" {
 		if err := os.Rename(r.path+".pending", r.path); err != nil {
 			log.Print("routing snapshot pending, cold startup requires database")
 		}
 	}
 	r.current.Store(&cfg)
-	r.revision = n
+	r.revision = v.Number
+	r.comments = make(map[string]string)
+	for k, m := range v.metadata {
+		if m.Comment != "" {
+			r.comments[k] = m.Comment
+		}
+	}
 	if r.invalidate != nil {
 		r.invalidate()
 	}
@@ -127,12 +138,12 @@ type rowQuery interface {
 
 func loadRevision(ctx context.Context, db rowQuery, n *int64) (revision, error) {
 	var v revision
-	var raw string
-	err := db.QueryRowContext(ctx, "SELECT revision,rules FROM routing_revisions WHERE CAST($1 AS BIGINT) IS NULL OR revision=$1 ORDER BY revision DESC LIMIT 1", n).Scan(&v.Number, &raw)
+	var raw, meta string
+	err := db.QueryRowContext(ctx, "SELECT revision,rules,entry_metadata,created_at FROM routing_revisions WHERE CAST($1 AS BIGINT) IS NULL OR revision=$1 ORDER BY revision DESC LIMIT 1", n).Scan(&v.Number, &raw, &meta, &v.createdAt)
 	if err != nil {
 		return v, err
 	}
-	if !validRuleFields([]byte(raw), false) || json.Unmarshal([]byte(raw), &v.Rules) != nil || v.Rules.Validate() != nil {
+	if json.Unmarshal([]byte(meta), &v.metadata) != nil || v.metadata == nil || !validRuleFields([]byte(raw), false) || json.Unmarshal([]byte(raw), &v.Rules) != nil || v.Rules.Validate() != nil {
 		return v, errors.New("invalid routing revision")
 	}
 	return v, nil
@@ -162,7 +173,7 @@ func (s Store) RestoreRouting(ctx context.Context) error {
 	if err = r.stage(v); err != nil {
 		return err
 	}
-	r.publish(v.Number, cfg)
+	r.publish(v, cfg)
 	return nil
 }
 
@@ -172,15 +183,8 @@ func (s Store) ReadRouting(ctx context.Context, q Request) Result {
 	}
 	s.Routing.mu.RLock()
 	defer s.Routing.mu.RUnlock()
-	if q.Route == "routing/get" {
-		v, err := loadRevision(ctx, s.DB, q.Revision)
-		if errors.Is(err, sql.ErrNoRows) {
-			return Error(404, "REVISION_NOT_FOUND")
-		}
-		if err != nil {
-			return Unavailable()
-		}
-		return Result{Data: v}
+	if q.Route != "routing/list" {
+		return s.inspectRules(ctx, q)
 	}
 	var before int64
 	if q.Cursor != "" {
@@ -190,7 +194,7 @@ func (s Store) ReadRouting(ctx context.Context, q Request) Result {
 		}
 		before = n
 	}
-	rows, err := s.DB.QueryContext(ctx, "SELECT revision,created_at,operation_id FROM routing_revisions WHERE CAST($1 AS BIGINT)=0 OR revision<$1 ORDER BY revision DESC LIMIT $2", before, q.Limit+1)
+	rows, err := s.DB.QueryContext(ctx, "SELECT revision,created_at,operation_id,request_id,initiator,description FROM routing_revisions WHERE CAST($1 AS BIGINT)=0 OR revision<$1 ORDER BY revision DESC LIMIT $2", before, q.Limit+1)
 	if err != nil {
 		return Unavailable()
 	}
@@ -203,14 +207,17 @@ func (s Store) ReadRouting(ctx context.Context, q Request) Result {
 			break
 		}
 		var ms int64
-		var op string
-		if rows.Scan(&before, &ms, &op) != nil {
+		var op, request, initiator, description string
+		if rows.Scan(&before, &ms, &op, &request, &initiator, &description) != nil {
 			return Unavailable()
 		}
 		item := map[string]any{"revision": before}
 		if before > 0 {
 			item["createdAt"] = instant(ms)
 			item["operationId"] = op
+			item["requestId"] = request
+			item["initiator"] = initiator
+			item["description"] = description
 		}
 		items = append(items, item)
 	}
@@ -224,13 +231,13 @@ func (s Store) ReadRouting(ctx context.Context, q Request) Result {
 // SQL transaction. No panel operation or asynchronous reconciliation is needed.
 func (s Store) changeRouting(ctx context.Context, tx *sql.Tx, q Request, id string) Result {
 	var v revision
-	finish := func(code int, reason string) Result {
+	finish := func(out Result) Result {
+		code := out.HTTPStatus()
 		status := "completed"
 		if code >= 400 {
 			status = "failed"
 		}
-		out := mutationResult(id, status, code, reason, 0)
-		_, err := tx.ExecContext(ctx, "UPDATE admin_operations SET status=$1,outcome=$2,error_code=$3,updated_at=$4 WHERE operation_id=$5", status, code, reason, time.Now().UnixMilli(), id)
+		_, err := tx.ExecContext(ctx, "UPDATE admin_operations SET status=$1,outcome=$2,error_code=$3,error_domain=$4,updated_at=$5 WHERE operation_id=$6", status, code, out.Code, out.Domain, time.Now().UnixMilli(), id)
 		if err != nil || audit(ctx, tx, q, id, out) != nil {
 			return Unavailable()
 		}
@@ -246,43 +253,44 @@ func (s Store) changeRouting(ctx context.Context, tx *sql.Tx, q Request, id stri
 	}
 	r := s.Routing
 	if r == nil {
-		return finish(403, "FEATURE_DISABLED")
+		return finish(Error(403, "FEATURE_DISABLED"))
 	}
-	var last int64
-	if tx.QueryRowContext(ctx, "SELECT MAX(revision) FROM routing_revisions").Scan(&last) != nil {
+	cur, err := loadRevision(ctx, tx, nil)
+	if err != nil {
 		return Unavailable()
 	}
-	if last != r.revision || last != *q.ExpectedRevision {
-		return finish(409, "REVISION_CONFLICT")
-	}
-	v.Number = last + 1
-	if q.Route == "routing/rollback" {
-		old, err := loadRevision(ctx, tx, q.Revision)
-		if errors.Is(err, sql.ErrNoRows) {
-			return finish(404, "REVISION_NOT_FOUND")
+	v, cfg, failure := r.candidate(ctx, tx, cur, q)
+	if failure.Code != "" {
+		if failure.HTTPStatus() >= 500 {
+			return failure
 		}
-		if err != nil {
-			return Unavailable()
-		}
-		v.Rules = old.Rules
-	} else {
-		v.Rules = *q.Rules
+		return finish(failure)
 	}
-	cfg, err := r.base.WithRules(v.Rules)
+	metadata, err := json.Marshal(v.metadata)
 	if err != nil {
-		return finish(422, "INVALID_RULES")
+		return Unavailable()
+	}
+	description := q.Route
+	if q.List != "" {
+		description += " " + q.List
+	}
+	if q.Revision != nil {
+		description += " #" + strconv.FormatInt(*q.Revision, 10)
+	}
+	if q.Description != "" {
+		description += " — " + q.Description
 	}
 	raw, err := json.Marshal(v.Rules)
 	if err != nil {
 		return Unavailable()
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO routing_revisions(revision,rules,created_at,operation_id) VALUES($1,$2,$3,$4)", v.Number, string(raw), time.Now().UnixMilli(), id)
+	_, err = tx.ExecContext(ctx, "INSERT INTO routing_revisions(revision,rules,created_at,operation_id,entry_metadata,initiator,request_id,description) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", v.Number, string(raw), v.createdAt, id, string(metadata), q.Initiator, q.ID, description)
 	if err != nil {
 		return Unavailable()
 	}
-	out := finish(200, "")
+	out := finish(mutationResult(id, "completed", 200, "", 0))
 	if out.HTTPStatus() == 200 {
-		r.publish(v.Number, cfg)
+		r.publish(v, cfg)
 	}
 	return out
 }

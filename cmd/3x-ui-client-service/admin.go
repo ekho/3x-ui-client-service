@@ -77,7 +77,9 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) {
 	}
 	out := h.operations.Do(ctx, q, allow, func() admin.Result {
 		switch q.Route {
-		case "routing/get", "routing/list":
+		case "routing/check":
+			return h.operations.CheckRouting(q)
+		case "routing/get", "routing/list", "routing/entries", "routing/export", "routing/diff", "routing/preview":
 			return h.operations.ReadRouting(ctx, q)
 		case "events/list", "operations/list", "operations/get":
 			return h.operations.List(ctx, q)

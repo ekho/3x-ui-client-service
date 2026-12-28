@@ -159,3 +159,11 @@ func TestObserveAndParallel(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestRoutingQuotas(t *testing.T) {
+	for method, want := range map[string]string{"add": "accounts", "update": "accounts", "remove": "accounts", "import": "accounts", "check": "diagnostics", "preview": "diagnostics", "entries": "read", "export": "read", "diff": "read"} {
+		if got := category("routing/" + method); got != want {
+			t.Errorf("%s: %s", method, got)
+		}
+	}
+}

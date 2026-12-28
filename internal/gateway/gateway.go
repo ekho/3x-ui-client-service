@@ -38,10 +38,12 @@ type Config struct {
 }
 
 var (
-	validKey  = regexp.MustCompile(`^[a-zA-Z0-9_@-]{4,64}$`)
-	validPath = regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)+$`)
-	happAgent = regexp.MustCompile(`(?i)(^|[^a-z0-9])happ($|[^a-z0-9])`)
-	incyAgent = regexp.MustCompile(`(?i)(^|[^a-z0-9])incy($|[^a-z0-9])`)
+	ErrNoChannels = errors.New("no compatible channels")
+	clashAgent    = regexp.MustCompile(`(?i)(clash|mihomo|rabbit-hole)`)
+	validKey      = regexp.MustCompile(`^[a-zA-Z0-9_@-]{4,64}$`)
+	validPath     = regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)+$`)
+	happAgent     = regexp.MustCompile(`(?i)(^|[^a-z0-9])happ($|[^a-z0-9])`)
+	incyAgent     = regexp.MustCompile(`(?i)(^|[^a-z0-9])incy($|[^a-z0-9])`)
 )
 
 func (cfg Config) defaults() Config {
@@ -242,6 +244,31 @@ func safeDocument(body []byte, contentType string) bool {
 	return true
 }
 
+// Explicit formats take precedence over both the URL path and client detection.
+func (g *gateway) renderer(m route, app, ua string) string {
+	if g.cfg.Transform == nil {
+		return ""
+	}
+	switch m.format {
+	case "clash", "yaml":
+		return "clash"
+	case "json":
+	case "":
+		if m.base == g.cfg.ClashPath || m.base == g.cfg.RawPath && clashAgent.MatchString(ua) {
+			return "clash"
+		}
+		if m.base != g.cfg.JSONPath && app == "" {
+			return ""
+		}
+	default:
+		return ""
+	}
+	if app != "" {
+		return app
+	}
+	return "xray"
+}
+
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "private, no-store")
@@ -259,32 +286,40 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app := detectAgent(r.UserAgent())
-	transform := app != "" && g.cfg.Transform != nil && m.base != g.cfg.ClashPath && (m.format == "" || m.format == "json")
+	renderer := g.renderer(m, app, r.UserAgent())
 	source := m
-	if transform {
-		source.base = g.cfg.JSONPath
+	if renderer != "" {
+		// One authorized panel document. Never forward the requested output
+		// format or fetch another subscription when conversion fails.
+		source.base, source.format = g.cfg.JSONPath, ""
+	} else if g.cfg.Transform != nil && m.format != "" {
+		source.base = g.cfg.RawPath
 	}
 	res := g.fetch(r, source)
 	var result Result
-	if transform && res.status == 200 {
-		var err error
-		profileApp := app
-		if iphone(r) {
+	if renderer != "" && res.status == http.StatusOK {
+		profileApp := renderer
+		if (renderer == "happ" || renderer == "incy") && iphone(r) {
 			profileApp += "/iphone"
 		}
+		var err error
 		result, err = g.cfg.Transform(r.Context(), m.key, profileApp, res.body)
-		if err != nil {
+		if errors.Is(err, ErrNoChannels) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if err != nil || len(result.Body) == 0 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		if result.Body != nil {
-			if !json.Valid(result.Body) || !safeDocument(result.Body, "application/json") {
-				w.WriteHeader(502)
-				return
-			}
-			res.body = result.Body
-		} else if source.base != m.base {
-			res = g.fetch(r, m)
+		if len(result.Body) > maxDocument || !safeDocument(result.Body, "") || renderer != "clash" && !json.Valid(result.Body) {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		res.body = result.Body
+		if renderer == "clash" {
+			m.format = "clash"
+			app = ""
 		}
 	}
 	hasDeviceStatus := copyDeviceStatus(h, res.headers)
